@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3-Gateway Oda İçi Canlı Konumlandırma Sunumu (Gerçek ESP32 + Simülasyon)</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            background: #090d16;
+            color: #f8fafc;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+        header {
+            background: linear-gradient(90deg, #0f172a 0%, #1e3a8a 100%);
+            border-bottom: 1px solid #334155;
+            padding: 14px 24px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        header h1 { font-size: 17px; color: #38bdf8; font-weight: 800; }
+        header p { font-size: 12px; color: #cbd5e1; }
+        .nearest-banner {
+            background: #0284c7;
+            color: #ffffff;
+            padding: 8px 18px;
+            border-radius: 999px;
+            font-weight: 800;
+            font-size: 14px;
+            box-shadow: 0 0 20px rgba(56, 189, 248, 0.4);
+        }
+        .container {
+            display: grid;
+            grid-template-columns: 1fr 400px;
+            gap: 18px;
+            padding: 18px 24px;
+            flex: 1;
+        }
+        .card {
+            background: #1e293b;
+            border: 1px solid #334155;
+            border-radius: 12px;
+            padding: 16px;
+        }
+        .card h2 {
+            font-size: 14px;
+            color: #38bdf8;
+            border-bottom: 1px solid #334155;
+            padding-bottom: 8px;
+            margin-bottom: 12px;
+            display: flex;
+            justify-content: space-between;
+        }
+        .controls {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 12px;
+            flex-wrap: wrap;
+        }
+        button {
+            background: #334155;
+            color: #f8fafc;
+            border: 1px solid #475569;
+            padding: 8px 13px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+        button:hover, button.active { background: #0284c7; border-color: #38bdf8; }
+        #roomCanvas {
+            width: 100%;
+            height: 500px;
+            background: #0f172a;
+            border: 2px solid #334155;
+            border-radius: 10px;
+            cursor: grab;
+        }
+        .gw-box {
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            padding: 12px;
+            margin-bottom: 10px;
+            transition: 0.2s;
+        }
+        .gw-box.winner {
+            border: 2px solid #10b981;
+            background: rgba(16, 185, 129, 0.1);
+        }
+        .gw-header {
+            display: flex;
+            justify-content: space-between;
+            font-size: 13px;
+            font-weight: 700;
+            margin-bottom: 6px;
+        }
+        .bar-bg {
+            width: 100%;
+            height: 10px;
+            background: #1e293b;
+            border-radius: 5px;
+            overflow: hidden;
+            margin-top: 6px;
+        }
+        .bar-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #0284c7, #10b981);
+            transition: width 0.2s;
+        }
+        .coord-display {
+            background: #0f172a;
+            border-left: 4px solid #38bdf8;
+            padding: 12px;
+            border-radius: 6px;
+            margin-bottom: 12px;
+        }
+        .coord-display .big {
+            font-size: 20px;
+            font-weight: 800;
+            color: #38bdf8;
+            font-family: Consolas, monospace;
+            margin-top: 4px;
+        }
+        .guide-box {
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            padding: 12px;
+            font-size: 12px;
+            line-height: 1.5;
+            color: #cbd5e1;
+        }
+        .guide-box ol { margin-left: 16px; margin-top: 6px; }
+        .guide-box code { color: #38bdf8; font-family: Consolas, monospace; }
+    </style>
+</head>
+<body>
+    <header>
+        <div>
+            <h1>ODA İÇİ 3-GATEWAY TRİLATERASYON VE YAKINLIK SUNUM EKRANI</h1>
+            <p>3 Adet Uzun Menzilli ESP32-WROOM-32UE Gateway + Cep Telefonu / BLE Tag Canlı Konum Tespiti (6m × 5m Sunum Odası)</p>
+        </div>
+        <div id="nearestBadge" class="nearest-banner">EN YAKIN: GW-1 (Sol Üst Köşe)</div>
+    </header>
+
+    <div class="container">
+        <div class="card">
+            <h2>
+                <span>Oda İçi Canlı Konum Haritası (6.0 Metre × 5.0 Metre)</span>
+                <span id="dataModeText" style="color:#10b981;">Mod: Canlı Etkileşim + ESP32 Dinleme Aktif</span>
+            </h2>
+            <div class="controls">
+                <button onclick="moveToPreset(1.2, 1.0)">GW-1'e Yaklaş (Sol Üst)</button>
+                <button onclick="moveToPreset(4.8, 1.0)">GW-2'ye Yaklaş (Sağ Üst)</button>
+                <button onclick="moveToPreset(3.0, 4.2)">GW-3'e Yaklaş (Alt Duvar)</button>
+                <button onclick="moveToPreset(3.0, 2.5)">Odanın Tam Merkezine Gel</button>
+                <button onclick="toggleAutoWalk()" id="btnWalk">Oda İçinde Otomatik Yürüyüş Başlat</button>
+            </div>
+            <canvas id="roomCanvas" width="760" height="500"></canvas>
+        </div>
+
+        <div class="card">
+            <h2>3 Gateway Sinyal Gücü (RSSI) &amp; Mesafe Analizi</h2>
+
+            <div class="coord-display">
+                <div style="font-size:12px; color:#94a3b8;">Oda İçi Hesaplanan Konumunuz (Trilaterasyon X, Y):</div>
+                <div class="big" id="coordText">X: 1.80 m | Y: 1.50 m</div>
+                <div style="font-size:12px; color:#10b981; margin-top:4px;" id="regionText">Bölge: Oda Sol Ön Köşe (GW-1 Bölgesi)</div>
+            </div>
+
+            <div id="gwCards"></div>
+
+            <div class="guide-box">
+                <strong style="color:#ffffff;">📱 Cep Telefonunuzla + 3 ESP32 İle Canlı Sunum Adımları:</strong>
+                <ol>
+                    <li>Telefonunuza ücretsiz <strong>nRF Connect</strong> uygulamasını indirin.</li>
+                    <li><strong>Advertiser</strong> sekmesine girip <code>+</code> butonuna basın, cihaz adını (Local Name) <code>HASTANE-TAG</code> yapıp <strong>aktif edin</strong>.</li>
+                    <li>3 adet ESP32 kartını odanın 3 köşesine (<strong>GW-1, GW-2, GW-3</strong>) prize/powerbank'e takın.</li>
+                    <li>Telefonunuzla odada yürüdükçe hangi ESP32'ye yakın olduğunuz ve odadaki <code>(X, Y)</code> noktanız burada canlı değişir!</li>
+                </ol>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('roomCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Oda Boyutu: 6.0m genişlik x 5.0m derinlik
+        const ROOM_W = 6.0;
+        const ROOM_H = 5.0;
+        const PAD_X = 65;
+        const PAD_Y = 45;
+        const SCALE = 100; // 1 metre = 100 piksel
+
+        const gateways = [
+            { id: 'GW-1', name: 'Gateway 1 (Sol Üst Köşe)', xm: 0.4, ym: 0.4, color: '#38bdf8' },
+            { id: 'GW-2', name: 'Gateway 2 (Sağ Üst Köşe)', xm: 5.6, ym: 0.4, color: '#a855f7' },
+            { id: 'GW-3', name: 'Gateway 3 (Alt Orta Duvar)', xm: 3.0, ym: 4.6, color: '#f59e0b' }
+        ];
+
+        let userPos = { xm: 1.8, ym: 1.5 };
+        let liveTelemetry = null;
+        let isDragging = false;
+        let walkTimer = null;
+        let walkAngle = 0;
+
+        function mToPx(xm, ym) {
+            return { x: PAD_X + xm * SCALE, y: PAD_Y + ym * SCALE };
+        }
+
+        function pxToM(px, py) {
+            return {
+                xm: Math.max(0.2, Math.min(ROOM_W - 0.2, (px - PAD_X) / SCALE)),
+                ym: Math.max(0.2, Math.min(ROOM_H - 0.2, (py - PAD_Y) / SCALE))
+            };
+        }
+
+        function describeRoomLocation(xm, ym) {
+            const horiz = xm < 2.0 ? 'Sol' : (xm > 4.0 ? 'Sağ' : 'Orta');
+            const vert = ym < 1.8 ? 'Üst (Ön)' : (ym > 3.3 ? 'Alt (Kapı Tarafı)' : 'Merkez');
+            return `Oda İçi Konum: ${vert} - ${horiz} Bölge`;
+        }
+
+        function updateMetrics() {
+            const hasLive = liveTelemetry && liveTelemetry.live;
+            const stats = gateways.map(gw => {
+                const liveRssi = liveTelemetry && liveTelemetry.rssi ? liveTelemetry.rssi[gw.id] : undefined;
+                const liveDist = liveTelemetry && liveTelemetry.distances ? liveTelemetry.distances[gw.id] : undefined;
+                const dist = (hasLive && typeof liveDist === 'number')
+                    ? liveDist
+                    : Math.max(0.25, Math.hypot(userPos.xm - gw.xm, userPos.ym - gw.ym));
+                const rssi = (hasLive && typeof liveRssi === 'number')
+                    ? Math.round(liveRssi)
+                    : Math.round(-59 - 24 * Math.log10(dist));
+                const pct = Math.max(8, Math.min(100, Math.round(((rssi + 92) / 47) * 100)));
+                return { ...gw, dist, rssi, pct };
+            }).sort((a, b) => b.rssi - a.rssi);
+
+            const nearest = stats[0];
+            document.getElementById('nearestBadge').textContent =
+                `EN YAKIN GATEWAY: ${nearest.id} (${nearest.dist.toFixed(2)}m | ${nearest.rssi} dBm)`;
+            document.getElementById('coordText').textContent =
+                `X: ${userPos.xm.toFixed(2)} m  |  Y: ${userPos.ym.toFixed(2)} m`;
+            document.getElementById('regionText').textContent =
+                `${describeRoomLocation(userPos.xm, userPos.ym)} — En Güçlü Alıcı: ${nearest.id}`;
+
+            document.getElementById('gwCards').innerHTML = stats.map((g, i) => `
+                <div class="gw-box ${i === 0 ? 'winner' : ''}">
+                    <div class="gw-header">
+                        <span>${i === 0 ? '🏆 EN YAKIN: ' : ''}${g.name}</span>
+                        <span style="color:${g.color};">${g.rssi} dBm</span>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; font-size:12px; color:#94a3b8;">
+                        <span>Hesaplanan Mesafe: <strong style="color:#fff;">${g.dist.toFixed(2)} metre</strong></span>
+                        <span>Sinyal Kalitesi: %${g.pct}</span>
+                    </div>
+                    <div class="bar-bg">
+                        <div class="bar-fill" style="width:${g.pct}%;"></div>
+                    </div>
+                </div>
+            `).join('');
+
+            return stats;
+        }
+
+        function drawRoom() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Oda Zemini ve Izgara (Her 1 metrede bir çizgi)
+            ctx.fillStyle = '#0b1325';
+            ctx.fillRect(PAD_X, PAD_Y, ROOM_W * SCALE, ROOM_H * SCALE);
+
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+            ctx.lineWidth = 1;
+            for (let m = 0; m <= ROOM_W; m++) {
+                const x = PAD_X + m * SCALE;
+                ctx.beginPath(); ctx.moveTo(x, PAD_Y); ctx.lineTo(x, PAD_Y + ROOM_H * SCALE); ctx.stroke();
+                ctx.fillStyle = '#64748b'; ctx.font = '11px Consolas';
+                ctx.fillText(`${m}m`, x - 8, PAD_Y - 10);
+            }
+            for (let m = 0; m <= ROOM_H; m++) {
+                const y = PAD_Y + m * SCALE;
+                ctx.beginPath(); ctx.moveTo(PAD_X, y); ctx.lineTo(PAD_X + ROOM_W * SCALE, y); ctx.stroke();
+                ctx.fillStyle = '#64748b'; ctx.font = '11px Consolas';
+                ctx.fillText(`${m}m`, PAD_X - 28, y + 4);
+            }
+
+            // Oda Dış Duvarı
+            ctx.strokeStyle = '#475569';
+            ctx.lineWidth = 4;
+            ctx.strokeRect(PAD_X, PAD_Y, ROOM_W * SCALE, ROOM_H * SCALE);
+
+            const stats = updateMetrics();
+            const uPx = mToPx(userPos.xm, userPos.ym);
+
+            // 3 Gateway'in Trilaterasyon Mesafe Çemberleri ve Mesafe Çizgileri
+            stats.forEach((gw, idx) => {
+                const gPx = mToPx(gw.xm, gw.ym);
+                const radiusPx = gw.dist * SCALE;
+
+                // Trilaterasyon çemberi
+                ctx.beginPath();
+                ctx.arc(gPx.x, gPx.y, radiusPx, 0, Math.PI * 2);
+                ctx.strokeStyle = gw.color;
+                ctx.globalAlpha = idx === 0 ? 0.55 : 0.25;
+                ctx.lineWidth = idx === 0 ? 2 : 1.5;
+                ctx.setLineDash([6, 6]);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.globalAlpha = 1.0;
+
+                // Gateway'den telefona/etikete düz mesafe vektörü
+                ctx.beginPath();
+                ctx.moveTo(gPx.x, gPx.y);
+                ctx.lineTo(uPx.x, uPx.y);
+                ctx.strokeStyle = idx === 0 ? '#10b981' : 'rgba(148,163,184,0.35)';
+                ctx.lineWidth = idx === 0 ? 2.5 : 1;
+                ctx.stroke();
+
+                // Çizgi ortasına metre yazısı
+                const midX = (gPx.x + uPx.x) / 2;
+                const midY = (gPx.y + uPx.y) / 2;
+                ctx.fillStyle = idx === 0 ? '#10b981' : '#94a3b8';
+                ctx.font = 'bold 11px Consolas';
+                ctx.fillText(`${gw.dist.toFixed(2)}m`, midX + 6, midY - 6);
+            });
+
+            // 3 Gateway İkonu
+            gateways.forEach(gw => {
+                const gPx = mToPx(gw.xm, gw.ym);
+                ctx.beginPath();
+                ctx.arc(gPx.x, gPx.y, 13, 0, Math.PI * 2);
+                ctx.fillStyle = gw.color;
+                ctx.fill();
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 2.5;
+                ctx.stroke();
+
+                ctx.fillStyle = '#ffffff';
+                ctx.font = 'bold 12px Segoe UI';
+                ctx.fillText(gw.id, gPx.x - 16, gPx.y - 18);
+            });
+
+            // Kullanıcının / Telefonun / Tag'in Konumu
+            ctx.beginPath();
+            ctx.arc(uPx.x, uPx.y, 16, 0, Math.PI * 2);
+            ctx.fillStyle = '#10b981';
+            ctx.fill();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 3.5;
+            ctx.stroke();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 12px Segoe UI';
+            ctx.fillText('📱 TELEFON / TAG', uPx.x - 52, uPx.y + 32);
+        }
+
+        // Fare ile sürükleme
+        canvas.addEventListener('mousedown', e => {
+            const rect = canvas.getBoundingClientRect();
+            const px = (e.clientX - rect.left) * (canvas.width / rect.width);
+            const py = (e.clientY - rect.top) * (canvas.height / rect.height);
+            isDragging = true;
+            liveTelemetry = null;
+            userPos = pxToM(px, py);
+            drawRoom();
+        });
+
+        canvas.addEventListener('mousemove', e => {
+            if (!isDragging) return;
+            const rect = canvas.getBoundingClientRect();
+            const px = (e.clientX - rect.left) * (canvas.width / rect.width);
+            const py = (e.clientY - rect.top) * (canvas.height / rect.height);
+            liveTelemetry = null;
+            userPos = pxToM(px, py);
+            drawRoom();
+        });
+
+        window.addEventListener('mouseup', () => { isDragging = false; });
+
+        function moveToPreset(targetXm, targetYm) {
+            liveTelemetry = null;
+            if (walkTimer) { clearInterval(walkTimer); walkTimer = null; }
+            const step = setInterval(() => {
+                const dx = targetXm - userPos.xm;
+                const dy = targetYm - userPos.ym;
+                if (Math.hypot(dx, dy) < 0.05) {
+                    userPos.xm = targetXm; userPos.ym = targetYm;
+                    clearInterval(step);
+                    drawRoom();
+                    return;
+                }
+                userPos.xm += dx * 0.18;
+                userPos.ym += dy * 0.18;
+                drawRoom();
+            }, 30);
+        }
+
+        function toggleAutoWalk() {
+            const btn = document.getElementById('btnWalk');
+            if (walkTimer) {
+                clearInterval(walkTimer);
+                walkTimer = null;
+                btn.textContent = 'Oda İçinde Otomatik Yürüyüş Başlat';
+                btn.classList.remove('active');
+                return;
+            }
+            btn.textContent = 'Yürüyüşü Durdur';
+            btn.classList.add('active');
+            walkTimer = setInterval(() => {
+                walkAngle += 0.04;
+                userPos.xm = 3.0 + Math.cos(walkAngle) * 1.9;
+                userPos.ym = 2.5 + Math.sin(walkAngle * 1.3) * 1.5;
+                drawRoom();
+            }, 45);
+        }
+
+        // Gerçek ESP32'lerden veri gelirse Backend üzerinden otomatik senkronize et
+        const API_DEMO_URL = window.location.protocol === 'file:'
+            ? 'http://localhost:8000/api/v1/demo_state'
+            : '/api/v1/demo_state';
+
+        setInterval(async () => {
+            if (isDragging || walkTimer) return;
+            try {
+                const res = await fetch(API_DEMO_URL);
+                if (res.ok) {
+                    const data = await res.json();
+                    const modeEl = document.getElementById('dataModeText');
+                    const activeCount = data.active_gateways || 0;
+                    if (data.live && data.xm != null && data.ym != null) {
+                        liveTelemetry = data;
+                        userPos.xm = Math.max(0.0, Math.min(ROOM_W, data.xm));
+                        userPos.ym = Math.max(0.0, Math.min(ROOM_H, data.ym));
+                        modeEl.textContent = `Mod: Canlı ESP32 (${activeCount}/3 Gateway)`;
+                        modeEl.style.color = '#10b981';
+                        drawRoom();
+                    } else {
+                        liveTelemetry = null;
+                        modeEl.textContent = activeCount > 0
+                            ? `Mod: Bekleniyor (${activeCount}/3 Gateway Aktif)`
+                            : 'Mod: Simülasyon Hazır (ESP32 bekleniyor)';
+                        modeEl.style.color = '#f59e0b';
+                    }
+                }
+            } catch (_) {}
+        }, 400);
+
+        drawRoom();
+    </script>
+</body>
+</html>
+

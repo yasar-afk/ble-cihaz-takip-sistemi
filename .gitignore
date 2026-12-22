@@ -1,0 +1,40 @@
+# Gizli / Kişisel / Başvuru Belgeleri ve Arşivler
+tubitak_basvuru/
+backups/
+.mimocode/
+.tmp.driveupload/
+.tmp.*
+*.pdf
+*.docx
+
+# Docs içindeki ham kaynak ve başvuru taslakları
+docs/fetch_share.py
+docs/parse_share.py
+docs/parse_share2.py
+docs/gemini_*
+docs/rapor_kaynak.html
+docs/rg_*
+docs/juri_*
+docs/ornek_agy112*
+docs/generate_basvuru_belgeleri.py
+docs/generate_urun_tanitim.py
+
+# Python & Yerel Çalışma Zamanı
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+*.log
+demo_sunum/chain_cmds.txt
+demo_sunum/tags_config.json
+
+# Android Build Çıktıları ve Yerel SDK Yolu
+demo_sunum/android_alici/.gradle/
+demo_sunum/android_alici/build/
+demo_sunum/android_alici/app/build/
+demo_sunum/android_alici/local.properties
+*.apk
+*.aab
+*.iml
+.idea/
+.vscode/

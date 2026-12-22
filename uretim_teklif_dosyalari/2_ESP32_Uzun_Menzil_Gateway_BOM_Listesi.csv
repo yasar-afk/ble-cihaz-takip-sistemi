@@ -1,0 +1,14 @@
+﻿Sira No,Designator (Referans),Manufacturer Part Number (MPN),Uretici (Manufacturer),Aciklama (Description),Paket / Kilif (Package),Montaj Tipi,Birim Kart Adedi (Qty),Toplam Siparis Adedi (150 Kart)
+1,U1,ESP32-WROOM-32UE-N4,Espressif Systems,Wi-Fi + Bluetooth BLE 4.2 Module with U.FL IPEX Connector (Uzun Menzil),SMD Module 18x19.2mm,SMD,1,150
+2,ANT1,YF0002AA,Quectel,2.4GHz External FPC Antenna with IPEX U.FL Connector (veya 3dBi SMA),IPEX / U.FL,Harici/Montaj,1,150
+3,U2,AMS1117-3.3,Advanced Monolithic Systems,3.3V 1A LDO Voltage Regulator SOT-223,SOT-223,SMD,1,150
+4,U3,CH340C,WCH,USB to Serial UART Interface SOP-16 (Dahili Kristalli),SOP-16,SMD,1,150
+5,J1,TYPE-C-31-M-12,HRO Electronics,USB Type-C 16-Pin SMD Power & Programming Connector,SMD USB-C,SMD,1,150
+6,BZ1,MLT-8530,Jiangsu Huaneng,85dB SMD Piezo Buzzer 8.5x8.5mm (Kapi Alarmi),SMD 8.5x8.5mm,SMD,1,150
+7,Q1,SS8050-G,Comchip,NPN Transistor SOT-23 (Buzzer Surucu),SOT-23,SMD,1,150
+8,D1,SMBJ5.0A,Littelfuse,5.0V TVS Surge Protection Diode SMB,DO-214AA (SMB),SMD,1,150
+9,F1,MF-MSMF050-2,Bourns,500mA Resettable PTC Fuse 1812,1812,SMD,1,150
+10,LED1,WS2812B-2020,Worldsemi,Smart RGB Status LED SMD,2020 / 5050,SMD,1,150
+11,"C1, C2",CL21A226MAQNNNE,Samsung Electro-Mechanics,22uF 25V X5R Capacitor 0805,0805,SMD,2,300
+12,"C3, C4",CL10B104KB8NNNC,Samsung Electro-Mechanics,100nF 50V X7R Capacitor 0603,0603,SMD,2,300
+13,"R1, R2, R3",RC0603FR-0710KL,Yageo,10k Ohm 1% SMD Resistor 0603 (EN/IO0 Pull-up),0603,SMD,3,450

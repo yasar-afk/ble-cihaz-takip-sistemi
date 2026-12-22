@@ -1,0 +1,71 @@
+================================================================================
+ELEKTRONİK KOMPONENT PLATFORMU — PCB, KOMPONENT VE SMD DİZGİ TEKLİF KILAVUZU
+================================================================================
+
+Görselini paylaştığınız platformdan en doğru ve en hızlı fiyatı alabilmeniz için
+gerekli olan tüm Excel (.xlsx), CSV ve Pick & Place (Koordinat) dosyaları bu
+klasöre (`uretim_teklif_dosyalari`) hazır olarak çıkarılmıştır!
+
+--------------------------------------------------------------------------------
+ADIM 1: EKRANDAKİ BUTONLARI NASIL SEÇMELİSİNİZ?
+--------------------------------------------------------------------------------
+Platformdaki ilk ekranda şu seçimleri yapın:
+1. "Bomlist Yükle" kutusuna:
+   - Etiket için teklif alırken: `1_BLE_Etiket_Tag_BOM_Listesi_2000_Adet.xlsx`
+   - Gateway için teklif alırken: `2_ESP32_Uzun_Menzil_Gateway_BOM_Listesi_150_Adet.xlsx`
+   dosyasını sürükleyip bırakın.
+   (Not: Eğer sistem kendi özel şablonunu zorunlu tutarsa "örnek Bomlist indir"
+   butonuna basıp indirdiğiniz Excel'e bizim Excel'deki MPN ve Adet sütunlarını
+   kopyalayıp yapıştırabilirsiniz).
+
+2. "SMD Bileşen": [ VAR ] seçin.
+3. "THT Bileşen": [ YOK ] seçin!
+   (Çok önemli: Hem Etiket hem de Gateway kartlarımızdaki pil yuvası, USB-C ve
+   buzzer dahil tüm parçaları %100 SMD seçtik. THT "Yok" seçtiğinizde el işçiliği
+   ücreti çıkmaz, fiyat çok daha ucuz çıkar!).
+4. Sağdaki kutulardan:
+   - [x] Dizgi İstiyorum
+   - [x] PCB İstiyorum
+   - [x] Komponent İstiyorum
+   - [x] Stencil İstiyorum (Lehim pastası eleği - SMD dizgi için zorunludur, işaretleyin)
+5. "Hemen Teklif Al" butonuna basın.
+
+--------------------------------------------------------------------------------
+ADIM 2: BİR SONRAKİ EKRANDA "PCB ÖZELLİKLERİ" SORULURSA NE GİRECEKSİNİZ?
+--------------------------------------------------------------------------------
+
+A) BLE AKILLI ETİKET (TAG) KARTI İÇİN PCB PARAMETRELERİ (2.000 Adet):
+   - Sipariş Adedi       : 2000 Adet (veya Pilot için 200 Adet)
+   - Tekil Kart Boyutu   : 26 mm x 26 mm
+   - Panel Durumu        : Panel (5x5 = 25'li V-Cut Panel, Panel Boyutu: 140 mm x 140 mm)
+   - Katman Sayısı       : 2 Katman (2 Layers - FR4)
+   - PCB Kalınlığı       : 1.0 mm (Kutu içine ince sığması için)
+   - Bakır Kalınlığı     : 1 oz (35 mikron - Standart)
+   - Yüzey Kaplama       : Kurşunsuz HASL (Lead-Free HASL) veya ENIG
+   - Lehim Maskesi Rengi : Yeşil (En ucuz ve en hızlı standart renk)
+   - SMD Dizgi Yüzeyi    : Çift Yüz (Top Layer: Modül/Sensör, Bottom Layer: CR2032 Pil Yuvası)
+   - Birim Karttaki Komponent Sayısı: 10 Adet SMD parça
+
+B) UZUN MENZİLLİ ESP32 GATEWAY KARTI İÇİN PCB PARAMETRELERİ (150 Adet):
+   - Sipariş Adedi       : 150 Adet (veya Pilot için 12 Adet)
+   - Tekil Kart Boyutu   : 65 mm x 45 mm
+   - Panel Durumu        : Panel (2x3 = 6'lı V-Cut Panel, Panel Boyutu: 140 mm x 145 mm)
+   - Katman Sayısı       : 2 Katman (2 Layers - FR4)
+   - PCB Kalınlığı       : 1.6 mm (Standart kalınlık)
+   - Bakır Kalınlığı     : 1 oz (Standart)
+   - Yüzey Kaplama       : Kurşunsuz HASL (Lead-Free HASL)
+   - Lehim Maskesi Rengi : Yeşil veya Mavi
+   - SMD Dizgi Yüzeyi    : Tek Yüz (Sadece Top Layer - Maliyeti düşürür!)
+   - Birim Karttaki Komponent Sayısı: 16 Adet SMD parça
+
+--------------------------------------------------------------------------------
+ADIM 3: GERBER (.ZIP) DOSYASI İSTENİRSE NE YAPACAKSINIZ?
+--------------------------------------------------------------------------------
+- Şu an "Komponent + PCB + Dizgi" ön fiyat teklifi almak için yukarıdaki Excel
+  (BOM) listeleri ve kart ölçüleri (26x26mm ve 65x45mm) yeterlidir.
+- Üretim onayına geçerken fabrika sizden bakır yolların çizimi olan "Gerber.zip"
+  dosyasını isteyecektir (veya EasyEDA / KiCad / Altium üzerinden 15 dakikada
+  otomatik Gerber çıktısı alınabilir; dilerseniz KiCad/EasyEDA şema dosyasını da
+  sizin için üretebilirim!).
+================================================================================
+

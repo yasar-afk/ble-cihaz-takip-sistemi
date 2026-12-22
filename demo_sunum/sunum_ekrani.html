@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hastane BLE Sunum — Oda &amp; Kapı Çıkış Takip Sistemi</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            background: #090d16;
+            color: #f8fafc;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+        header {
+            background: linear-gradient(90deg, #0f172a 0%, #1e3a8a 100%);
+            border-bottom: 1px solid #334155;
+            padding: 14px 24px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        header h1 { font-size: 17px; color: #38bdf8; font-weight: 800; }
+        header p { font-size: 12px; color: #cbd5e1; margin-top: 2px; }
+        .status-pills { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+        .pill {
+            padding: 6px 12px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 700;
+            border: 1px solid #475569;
+            background: #1e293b;
+        }
+        .pill.ok { background: rgba(16, 185, 129, 0.16); border-color: #10b981; color: #34d399; }
+        .pill.warn { background: rgba(245, 158, 11, 0.16); border-color: #f59e0b; color: #fbbf24; }
+        .pill.off { background: rgba(100, 116, 139, 0.2); border-color: #64748b; color: #94a3b8; }
+
+        #alarmBanner {
+            display: none;
+            background: linear-gradient(90deg, #991b1b, #dc2626);
+            color: #ffffff;
+            padding: 12px 24px;
+            font-weight: 800;
+            font-size: 15px;
+            justify-content: space-between;
+            align-items: center;
+            animation: pulseBg 1s infinite alternate;
+        }
+        @keyframes pulseBg {
+            from { background: #b91c1c; }
+            to { background: #ef4444; }
+        }
+        #alarmBanner.show { display: flex; }
+
+        .container {
+            display: grid;
+            grid-template-columns: 1.25fr 1fr;
+            gap: 18px;
+            padding: 18px 24px;
+            flex: 1;
+        }
+        @media (max-width: 980px) {
+            .container { grid-template-columns: 1fr; }
+        }
+        .card {
+            background: #1e293b;
+            border: 1px solid #334155;
+            border-radius: 12px;
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .card h2 {
+            font-size: 14px;
+            color: #38bdf8;
+            border-bottom: 1px solid #334155;
+            padding-bottom: 8px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        canvas {
+            width: 100%;
+            height: 390px;
+            background: #0b1325;
+            border: 2px solid #334155;
+            border-radius: 10px;
+        }
+        .controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+        button {
+            background: #334155;
+            color: #f8fafc;
+            border: 1px solid #475569;
+            padding: 7px 12px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: 0.15s;
+        }
+        button:hover { background: #0284c7; border-color: #38bdf8; }
+        button.btn-danger { background: #dc2626; border-color: #f87171; }
+        button.btn-danger:hover { background: #b91c1c; }
+        button.btn-warn { background: #b45309; border-color: #f59e0b; }
+        button.btn-ok { background: #047857; border-color: #10b981; }
+
+        .calib-box {
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            padding: 10px 12px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+            font-size: 12px;
+            color: #cbd5e1;
+        }
+        .c3-dist-box {
+            background: linear-gradient(90deg, rgba(14, 165, 233, 0.14), rgba(245, 158, 11, 0.10));
+            border: 1px solid #0284c7;
+            border-radius: 10px;
+            padding: 12px 14px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        .c3-dist-val {
+            font-size: 24px;
+            font-weight: 900;
+            color: #38bdf8;
+            font-family: Consolas, monospace;
+        }
+        .tag-list { display: flex; flex-direction: column; gap: 10px; }
+        .tag-item {
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-left: 5px solid #10b981;
+            border-radius: 8px;
+            padding: 12px;
+        }
+        .tag-item.KAPIDA { border-left-color: #f59e0b; background: rgba(245, 158, 11, 0.08); }
+        .tag-item.ODADAN_CIKTI { border-left-color: #ef4444; background: rgba(239, 68, 68, 0.14); }
+        .tag-item.SINYAL_YOK { border-left-color: #64748b; opacity: 0.8; }
+
+        .tag-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 6px;
+        }
+        .tag-name { font-weight: 800; font-size: 14px; color: #ffffff; }
+        .tag-mac { font-family: Consolas, monospace; font-size: 11px; color: #94a3b8; }
+        .badge {
+            padding: 3px 10px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 800;
+        }
+        .badge.ODADA { background: #065f46; color: #6ee7b7; }
+        .badge.KAPIDA { background: #78350f; color: #fcd34d; }
+        .badge.ODADAN_CIKTI { background: #991b1b; color: #fecaca; }
+        .badge.SINYAL_YOK { background: #334155; color: #cbd5e1; }
+
+        .metrics-row {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+            gap: 8px;
+            margin-top: 8px;
+            font-size: 12px;
+        }
+        .metric-box {
+            background: #1e293b;
+            padding: 6px 8px;
+            border-radius: 6px;
+            color: #cbd5e1;
+        }
+        .metric-box strong { color: #38bdf8; font-family: Consolas, monospace; }
+
+        .log-box {
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            padding: 10px;
+            max-height: 210px;
+            overflow-y: auto;
+            font-size: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .log-row { display: flex; gap: 8px; border-bottom: 1px solid #1e293b; padding-bottom: 4px; }
+        .log-time { font-family: Consolas, monospace; color: #64748b; }
+        .log-row.alarm { color: #fca5a5; font-weight: 700; }
+        .log-row.warn { color: #fcd34d; }
+        .log-row.ok { color: #6ee7b7; }
+    </style>
+</head>
+<body>
+    <header>
+        <div>
+            <h1>HASTANE VARLIK GÜVENLİĞİ — ODA &amp; KAPI ÇIKIŞ TAKİP EKRANI</h1>
+            <p>Masadaki Bilgisayar (Oda İçi) + Kapıdaki ESP32-C3 (Choke-Point) + Saat Pilli JDY-23 Etiketler</p>
+        </div>
+        <div class="status-pills">
+            <span id="pillPc" class="pill off">💻 PC-ODA: Kontrol ediliyor...</span>
+            <span id="pillDoor" class="pill off">📡 GW-KAPI (ESP32-C3): Bekleniyor...</span>
+            <span id="pillPhone" class="pill off">📱 GW-TELEFON: Bekleniyor...</span>
+            <span id="pillGwSys" class="pill off">🔌 GW-SISTEM (ModemCU): Bekleniyor...</span>
+            <button id="btnSound" onclick="toggleSound()">🔊 Alarm Sesi: Açık</button>
+        </div>
+    </header>
+
+    <div id="alarmBanner">
+        <span id="alarmText">🚨 KRİTİK ALARM: CİHAZ ODADAN ÇIKTI!</span>
+        <button onclick="resetAllAlarms()" style="background:#fff; color:#991b1b; border:none;">Alarmı Sıfırla (Odada İşaretle)</button>
+    </div>
+
+    <div class="container">
+        <div class="card">
+            <h2>
+                <span>Canlı Oda - Kapı - Koridor Durumu</span>
+                <span style="font-size:12px; color:#94a3b8;" id="tagCountText">0 etiket izleniyor</span>
+            </h2>
+
+            <canvas id="sceneCanvas" width="740" height="390"></canvas>
+
+            <div class="c3-dist-box">
+                <div>
+                    <div style="font-size:12px; color:#bae6fd; font-weight:700;">
+                        📏 CANLI MESAFE: ESP32-C3 (GW-KAPI) ↔ BİLGİSAYAR
+                    </div>
+                    <div id="c3DistMeta" style="font-size:11px; color:#94a3b8; margin-top:3px;">
+                        ESP32-C3 BLE sinyali bekleniyor...
+                    </div>
+                </div>
+                <div style="display:flex; align-items:center; gap:12px;">
+                    <span id="c3DistVal" class="c3-dist-val">— m</span>
+                    <button onclick="calibrateC3()" title="ESP32-C3'ü bilgisayardan tam 1 metre uzağa koyup basın">
+                        📏 1 Metreden Kalibre Et
+                    </button>
+                </div>
+            </div>
+
+            <div class="calib-box">
+                <div>
+                    <strong>Kapı Eşiği Hassasiyeti:</strong>
+                    <span id="thrVal" style="color:#38bdf8; font-family:Consolas, monospace;">-62 dBm</span>
+                    <span style="color:#94a3b8;">(Sağa çek = daha yakında algılar)</span>
+                </div>
+                <input id="thrSlider" type="range" min="-74" max="-48" step="1" value="-62"
+                       oninput="updateThreshold(this.value)">
+            </div>
+
+            <div class="controls">
+                <span style="font-size:12px; color:#94a3b8; font-weight:700;">Demo Test (Donanımsız Önizleme):</span>
+                <button class="btn-ok" onclick="simAction('ODADA')">Masaya Koy (Güvenli)</button>
+                <button class="btn-warn" onclick="simAction('KAPIDA')">Kapıya Götür (Uyarı)</button>
+                <button class="btn-danger" onclick="simAction('ODADAN_CIKTI')">Kapıdan Çıkar (ALARM!)</button>
+                <button onclick="simAction('CLEAR_SIM')">Demo Etiketini Kaldır</button>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>
+                <span>Algılanan Etiketler (JDY-23)</span>
+                <button onclick="resetAllAlarms()">Tümünü Odada İşaretle</button>
+            </h2>
+
+            <div id="tagList" class="tag-list">
+                <div style="color:#94a3b8; font-size:13px; padding:12px; background:#0f172a; border-radius:8px;">
+                    Henüz canlı JDY-23 etiketi algılanmadı. Etikete CR2032 pilini takın veya soldaki
+                    <strong>Demo Test</strong> butonlarıyla sistemi test edin.
+                </div>
+            </div>
+
+            <h2 style="margin-top:6px;">Canlı Olay Günlüğü</h2>
+            <div id="eventLog" class="log-box"></div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('sceneCanvas');
+        const ctx = canvas.getContext('2d');
+        const API_BASE = window.location.protocol === 'file:' ? 'http://localhost:8000' : '';
+
+        let latestState = { gateways: {}, tags: [], events: [], config: { door_threshold_dbm: -62 } };
+        let soundEnabled = true;
+        let lastBeepTs = 0;
+        let audioCtx = null;
+
+        const TAG_COLORS = ['#38bdf8', '#a855f7', '#10b981', '#f472b6', '#facc15'];
+
+        function toggleSound() {
+            soundEnabled = !soundEnabled;
+            document.getElementById('btnSound').textContent = soundEnabled
+                ? '🔊 Alarm Sesi: Açık'
+                : '🔇 Alarm Sesi: Kapalı';
+        }
+
+        function playAlarmBeep() {
+            if (!soundEnabled) return;
+            const now = Date.now();
+            if (now - lastBeepTs < 1500) return;
+            lastBeepTs = now;
+            try {
+                if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'square';
+                osc.frequency.setValueAtTime(880, audioCtx.currentTime);
+                gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.18);
+            } catch (_) {}
+        }
+
+        async function simAction(action) {
+            await fetch(`${API_BASE}/api/simulate`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action })
+            });
+            fetchState();
+        }
+
+        async function resetAllAlarms() {
+            await fetch(`${API_BASE}/api/reset_alarm`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({})
+            });
+            fetchState();
+        }
+
+        async function renameTag(mac, currentLabel) {
+            const next = prompt(`Bu etiket için isim girin (${mac}):`, currentLabel);
+            if (!next || !next.trim()) return;
+            await fetch(`${API_BASE}/api/tag_rename`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ mac, label: next.trim() })
+            });
+            fetchState();
+        }
+
+        async function updateThreshold(val) {
+            document.getElementById('thrVal').textContent = `${val} dBm`;
+            await fetch(`${API_BASE}/api/config`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ door_threshold_dbm: Number(val) })
+            });
+        }
+
+        async function calibrateC3() {
+            const res = await fetch(`${API_BASE}/api/c3_calibrate`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({})
+            });
+            if (!res.ok) {
+                alert('ESP32-C3 henuz bilgisayar Bluetooth\'undan duyulmadi.');
+                return;
+            }
+            fetchState();
+        }
+
+        function stateText(s) {
+            if (s === 'ODADA') return 'ODADA (GÜVENLİ)';
+            if (s === 'KAPIDA') return 'KAPI EŞİĞİ (UYARI)';
+            if (s === 'ODADAN_CIKTI') return 'ODADAN ÇIKTI (ALARM)';
+            return 'SİNYAL YOK';
+        }
+
+        function drawScene() {
+            const W = canvas.width;
+            const H = canvas.height;
+            ctx.clearRect(0, 0, W, H);
+
+            // Bölge 1: Oda İçi (x: 20 .. 460)
+            ctx.fillStyle = 'rgba(16, 185, 129, 0.06)';
+            ctx.fillRect(20, 24, 440, H - 48);
+            ctx.strokeStyle = '#334155';
+            ctx.lineWidth = 3;
+            ctx.strokeRect(20, 24, 440, H - 48);
+
+            // Bölge 2: Koridor / Dış Alan (x: 460 .. 720)
+            const hasAlarm = latestState.tags.some(t => t.state === 'ODADAN_CIKTI');
+            ctx.fillStyle = hasAlarm ? 'rgba(239, 68, 68, 0.16)' : 'rgba(239, 68, 68, 0.05)';
+            ctx.fillRect(460, 24, 260, H - 48);
+            ctx.strokeStyle = hasAlarm ? '#ef4444' : '#475569';
+            ctx.setLineDash([6, 6]);
+            ctx.strokeRect(460, 24, 260, H - 48);
+            ctx.setLineDash([]);
+
+            // Kapı Açıklığı (Duvar üzerinde sarı eşik)
+            ctx.fillStyle = '#0b1325';
+            ctx.fillRect(455, 130, 10, 130);
+            ctx.strokeStyle = '#f59e0b';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(460, 130);
+            ctx.lineTo(460, 260);
+            ctx.stroke();
+
+            // Bölge Başlıkları
+            ctx.fillStyle = '#34d399';
+            ctx.font = 'bold 14px Segoe UI';
+            ctx.fillText('ODA İÇİ (GÜVENLİ BÖLGE)', 36, 48);
+
+            ctx.fillStyle = '#fca5a5';
+            ctx.fillText('KORİDOR / ODA DIŞI (ALARM)', 480, 48);
+
+            // Masa & Bilgisayar İkonu (PC-ODA)
+            ctx.fillStyle = '#1e293b';
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 2;
+            ctx.fillRect(55, 145, 95, 100);
+            ctx.strokeRect(55, 145, 95, 100);
+            ctx.fillStyle = '#38bdf8';
+            ctx.font = 'bold 12px Segoe UI';
+            ctx.fillText('💻 MASA / PC', 64, 190);
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = '11px Consolas';
+            ctx.fillText('PC-ODA', 78, 210);
+
+            // Kapıdaki ESP32-C3 İkonu (GW-KAPI)
+            ctx.beginPath();
+            ctx.arc(460, 110, 16, 0, Math.PI * 2);
+            ctx.fillStyle = latestState.gateways['GW-KAPI']?.online ? '#f59e0b' : '#475569';
+            ctx.fill();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+            ctx.fillStyle = '#fcd34d';
+            ctx.font = 'bold 12px Segoe UI';
+            ctx.fillText('📡 ESP32-C3 (GW-KAPI)', 375, 84);
+
+            // PC <-> ESP32-C3 Canlı Mesafe Çizgisi
+            const c3Link = latestState.c3_pc_link;
+            if (c3Link && c3Link.active && c3Link.distance_m != null) {
+                ctx.save();
+                ctx.setLineDash([5, 5]);
+                ctx.strokeStyle = '#38bdf8';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(150, 185);
+                ctx.lineTo(445, 115);
+                ctx.stroke();
+                ctx.restore();
+
+                const mx = 295;
+                const my = 142;
+                ctx.fillStyle = '#0f172a';
+                ctx.fillRect(mx - 42, my - 13, 84, 22);
+                ctx.strokeStyle = '#38bdf8';
+                ctx.lineWidth = 1.2;
+                ctx.strokeRect(mx - 42, my - 13, 84, 22);
+                ctx.fillStyle = '#38bdf8';
+                ctx.font = 'bold 12px Consolas';
+                ctx.fillText(`${c3Link.distance_m.toFixed(2)} m`, mx - 26, my + 2);
+            }
+
+            // 3. Köşe: Telefondaki Alıcı İkonu (GW-TELEFON)
+            ctx.beginPath();
+            ctx.arc(240, 344, 14, 0, Math.PI * 2);
+            ctx.fillStyle = latestState.gateways['GW-TELEFON']?.online ? '#a855f7' : '#475569';
+            ctx.fill();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.fillStyle = '#e9d5ff';
+            ctx.font = 'bold 11px Segoe UI';
+            ctx.fillText('📱 Telefon (GW-TELEFON)', 170, 324);
+
+            // Etiketleri Çiz
+            const roomW = latestState.room?.w || 6.0;
+            const roomH = latestState.room?.h || 5.0;
+            latestState.tags.forEach((tag, idx) => {
+                let tx = 250;
+                let ty = 115 + (idx % 4) * 58;
+
+                if (tag.state === 'ODADA') {
+                    if (tag.trilaterated && tag.xm != null && tag.ym != null) {
+                        tx = 38 + (Math.max(0, Math.min(roomW, tag.xm)) / roomW) * 404;
+                        ty = 62 + (Math.max(0, Math.min(roomH, tag.ym)) / roomH) * 265;
+                    } else if (tag.pc_dist != null && tag.door_dist != null) {
+                        const ratio = tag.pc_dist / Math.max(0.4, tag.pc_dist + tag.door_dist);
+                        tx = 165 + Math.min(1, Math.max(0, ratio)) * 225;
+                    } else {
+                        tx = 230;
+                    }
+                } else if (tag.state === 'KAPIDA') {
+                    tx = 445;
+                } else if (tag.state === 'ODADAN_CIKTI') {
+                    tx = 590;
+                } else {
+                    tx = 250;
+                }
+
+                const color = tag.state === 'ODADAN_CIKTI'
+                    ? '#ef4444'
+                    : (tag.state === 'KAPIDA' ? '#f59e0b' : TAG_COLORS[idx % TAG_COLORS.length]);
+
+                ctx.beginPath();
+                ctx.arc(tx, ty, 15, 0, Math.PI * 2);
+                ctx.fillStyle = color;
+                ctx.fill();
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 3;
+                ctx.stroke();
+
+                ctx.fillStyle = '#ffffff';
+                ctx.font = 'bold 12px Segoe UI';
+                const coordLabel = (tag.trilaterated && tag.xm != null) ? ` (${tag.xm}m,${tag.ym}m)` : '';
+                ctx.fillText(`${tag.label}${coordLabel}`, tx - 48, ty + 30);
+            });
+        }
+
+        function renderUI(data) {
+            latestState = data;
+
+            // Gateway durumları
+            const pcPill = document.getElementById('pillPc');
+            const pcBle = data.pc_ble || {};
+            if (data.gateways['PC-ODA']?.online) {
+                pcPill.className = 'pill ok';
+                pcPill.textContent = '💻 PC-ODA: Aktif Tarama';
+            } else if (!pcBle.available) {
+                pcPill.className = 'pill warn';
+                pcPill.textContent = '💻 PC-ODA: Opsiyonel (bleak yok)';
+            } else {
+                pcPill.className = 'pill off';
+                pcPill.textContent = '💻 PC-ODA: Kapalı';
+            }
+
+            const doorPill = document.getElementById('pillDoor');
+            if (data.gateways['GW-KAPI']?.online) {
+                doorPill.className = 'pill ok';
+                doorPill.textContent = '📡 GW-KAPI (ESP32-C3): Bağlı';
+            } else {
+                doorPill.className = 'pill off';
+                doorPill.textContent = '📡 GW-KAPI (ESP32-C3): Bekleniyor';
+            }
+
+            const phonePill = document.getElementById('pillPhone');
+            if (data.gateways['GW-TELEFON']?.online) {
+                phonePill.className = 'pill ok';
+                phonePill.textContent = '📱 GW-TELEFON: Sabit Mod (3. Köşe)';
+            } else {
+                phonePill.className = 'pill off';
+                phonePill.textContent = '📱 GW-TELEFON: Bekleniyor / El Radarı';
+            }
+
+            const sysPill = document.getElementById('pillGwSys');
+            if (data.gateways['GW-SISTEM']?.online) {
+                sysPill.className = 'pill ok';
+                sysPill.textContent = '🔌 GW-SISTEM (ModemCU): Bağlı';
+            } else {
+                sysPill.className = 'pill off';
+                sysPill.textContent = '🔌 GW-SISTEM (ModemCU): Bekleniyor';
+            }
+
+            // Eşik senkronu
+            if (data.config && typeof data.config.door_threshold_dbm === 'number') {
+                const slider = document.getElementById('thrSlider');
+                if (document.activeElement !== slider) {
+                    slider.value = data.config.door_threshold_dbm;
+                    document.getElementById('thrVal').textContent = `${data.config.door_threshold_dbm} dBm`;
+                }
+            }
+
+            // Alarm bandı
+            const alarmed = data.tags.filter(t => t.state === 'ODADAN_CIKTI');
+            const banner = document.getElementById('alarmBanner');
+            if (alarmed.length > 0) {
+                banner.classList.add('show');
+                document.getElementById('alarmText').textContent =
+                    `🚨 KRİTİK ALARM: ${alarmed.map(t => t.label).join(', ')} ODADAN ÇIKTI!`;
+                playAlarmBeep();
+            } else {
+                banner.classList.remove('show');
+            }
+
+            // C3 <-> PC Canlı Mesafe Paneli
+            const c3Link = data.c3_pc_link || {};
+            const c3DistEl = document.getElementById('c3DistVal');
+            const c3MetaEl = document.getElementById('c3DistMeta');
+            if (c3Link.active && c3Link.distance_m != null) {
+                c3DistEl.textContent = `${c3Link.distance_m.toFixed(2)} m`;
+                c3MetaEl.textContent =
+                    `Kalman: ${c3Link.kalman_rssi} dBm | Ham: ${c3Link.raw_rssi} dBm | ` +
+                    `Ref(1m): ${c3Link.rssi_1m} dBm` +
+                    (c3Link.mac ? ` | MAC: ${c3Link.mac}` : '');
+            } else {
+                c3DistEl.textContent = '— m';
+                c3MetaEl.textContent = 'ESP32-C3 BLE sinyali bekleniyor (PC Bluetooth açık olmalı)...';
+            }
+
+            // Etiket listesi
+            document.getElementById('tagCountText').textContent = `${data.tags.length} etiket izleniyor`;
+            const listEl = document.getElementById('tagList');
+            if (data.tags.length === 0) {
+                listEl.innerHTML = `
+                    <div style="color:#94a3b8; font-size:13px; padding:12px; background:#0f172a; border-radius:8px;">
+                        Henüz canlı JDY-23 etiketi algılanmadı. Etikete CR2032 pilini takın veya soldaki
+                        <strong>Demo Test</strong> butonlarıyla sistemi test edin.
+                    </div>`;
+            } else {
+                listEl.innerHTML = data.tags.map(t => `
+                    <div class="tag-item ${t.state}">
+                        <div class="tag-top">
+                            <div>
+                                <span class="tag-name">${t.label}</span>
+                                <div class="tag-mac">${t.mac} · son: ${t.last_seen_sec} sn önce</div>
+                            </div>
+                            <div style="display:flex; gap:6px; align-items:center;">
+                                <span class="badge ${t.state}">${stateText(t.state)}</span>
+                                <button onclick="renameTag('${t.mac}', '${t.label.replace(/'/g, "\\'")}')">Adlandır</button>
+                            </div>
+                        </div>
+                        <div class="metrics-row">
+                            <div class="metric-box">
+                                💻 PC-ODA: <strong>${t.pc_rssi != null ? `${t.pc_rssi} dBm (${t.pc_dist}m)` : '—'}</strong>
+                            </div>
+                            <div class="metric-box">
+                                📡 GW-KAPI: <strong>${t.door_rssi != null ? `${t.door_rssi} dBm (${t.door_dist}m)` : '—'}</strong>
+                            </div>
+                            <div class="metric-box">
+                                📱 TELEFON: <strong>${t.phone_rssi != null ? `${t.phone_rssi} dBm (${t.phone_dist}m)` : '—'}</strong>
+                            </div>
+                        </div>
+                        ${t.trilaterated && t.xm != null ? `<div style="margin-top:6px; font-size:11px; color:#38bdf8; font-family:Consolas, monospace;">📍 3-Alıcı Oda Konumu: X=${t.xm}m, Y=${t.ym}m</div>` : ''}
+                    </div>
+                `).join('');
+            }
+
+            // Olay günlüğü
+            const logEl = document.getElementById('eventLog');
+            logEl.innerHTML = (data.events || []).map(ev => `
+                <div class="log-row ${ev.level}">
+                    <span class="log-time">[${ev.time}]</span>
+                    <span><strong>${ev.label}:</strong> ${ev.message}</span>
+                </div>
+            `).join('');
+
+            drawScene();
+        }
+
+        async function fetchState() {
+            try {
+                const res = await fetch(`${API_BASE}/api/state`);
+                if (res.ok) {
+                    const data = await res.json();
+                    renderUI(data);
+                }
+            } catch (_) {}
+        }
+
+        drawScene();
+        fetchState();
+        setInterval(fetchState, 450);
+    </script>
+</body>
+</html>

@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hastane Varlık ve BLE Konumlandırma Sistemi — Canlı Simülatör &amp; Dashboard</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            background: #0f172a;
+            color: #f8fafc;
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
+        }
+        header {
+            background: #1e293b;
+            border-bottom: 1px solid #334155;
+            padding: 14px 24px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        header h1 { font-size: 16px; font-weight: 700; color: #38bdf8; }
+        header .sub { font-size: 12px; color: #94a3b8; }
+        .badge-status {
+            background: #10b981;
+            color: #064e3b;
+            font-weight: 700;
+            padding: 6px 14px;
+            border-radius: 20px;
+            font-size: 13px;
+            transition: all 0.25s;
+        }
+        .badge-status.warning { background: #f59e0b; color: #451a03; }
+        .badge-status.danger { background: #ef4444; color: #ffffff; animation: pulse 0.8s infinite alternate; }
+        @keyframes pulse { from { transform: scale(1); } to { transform: scale(1.06); } }
+
+        .main-layout {
+            display: grid;
+            grid-template-columns: 1fr 370px;
+            gap: 18px;
+            padding: 18px 24px;
+            flex: 1;
+        }
+        .panel {
+            background: #1e293b;
+            border: 1px solid #334155;
+            border-radius: 10px;
+            padding: 16px;
+        }
+        .panel h2 {
+            font-size: 14px;
+            color: #e2e8f0;
+            margin-bottom: 12px;
+            border-bottom: 1px solid #334155;
+            padding-bottom: 8px;
+            display: flex;
+            justify-content: space-between;
+        }
+        .toolbar {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 12px;
+            flex-wrap: wrap;
+        }
+        button {
+            background: #334155;
+            color: #f8fafc;
+            border: 1px solid #475569;
+            padding: 7px 12px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 12px;
+            font-weight: 600;
+            transition: 0.2s;
+        }
+        button:hover { background: #0284c7; border-color: #38bdf8; }
+        button.active { background: #0284c7; border-color: #38bdf8; }
+        button.danger-btn { background: #991b1b; border-color: #ef4444; }
+        button.danger-btn:hover { background: #dc2626; }
+
+        #floorCanvas {
+            width: 100%;
+            height: 490px;
+            background: #0b1120;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            cursor: grab;
+        }
+        #floorCanvas:active { cursor: grabbing; }
+
+        .metric-card {
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            padding: 10px 12px;
+            margin-bottom: 10px;
+        }
+        .metric-card h4 { font-size: 12px; color: #38bdf8; margin-bottom: 6px; }
+        .kv-row {
+            display: flex;
+            justify-content: space-between;
+            font-size: 12px;
+            margin-bottom: 4px;
+            color: #cbd5e1;
+        }
+        .kv-row strong { color: #ffffff; font-family: Consolas, monospace; }
+        .log-box {
+            height: 150px;
+            overflow-y: auto;
+            background: #090d16;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            padding: 8px;
+            font-family: Consolas, monospace;
+            font-size: 11px;
+        }
+        .log-entry { margin-bottom: 4px; }
+        .log-entry.alarm { color: #f87171; font-weight: bold; }
+        .log-entry.warn { color: #fbbf24; }
+        .log-entry.ok { color: #34d399; }
+    </style>
+</head>
+<body>
+    <header>
+        <div>
+            <h1>HASTANE VARLIK VE BLE KONUMLANDIRMA SİSTEMİ (CANLI SİMÜLATÖR)</h1>
+            <div class="sub">Nordic nRF52 (CR2032 4.2 Yıl) + ESP32-WROOM-32E/UE Gateway | 2-GW Zone Detection &amp; 3-GW Trilaterasyon</div>
+        </div>
+        <div id="globalStatus" class="badge-status">GÜVENLİ — CİHAZ ODASINDA</div>
+    </header>
+
+    <div class="main-layout">
+        <!-- SOL: KAT PLANI VE İNTERAKTİF HARİTA -->
+        <div class="panel">
+            <h2>
+                <span>Hastane Pilot Kat Planı (Tıbbi Cihazı Fareyle Sürükleyin veya Senaryo Seçin)</span>
+                <span id="modeLabel" style="color:#38bdf8;">Mod: 3-GW Trilaterasyon + Choke-Point</span>
+            </h2>
+            <div class="toolbar">
+                <button id="btnMode2GW" onclick="setAlgoMode('2GW')">2-Gateway Bölge Tespiti (Zone)</button>
+                <button id="btnMode3GW" class="active" onclick="setAlgoMode('3GW')">3-Gateway Trilaterasyon (X, Y Çemberleri)</button>
+                <button onclick="runScenario('SAFE')">Senaryo 1: Oda İçi Güvenli</button>
+                <button onclick="runScenario('CORRIDOR')">Senaryo 2: Kapıdan Koridora Çıkış</button>
+                <button class="danger-btn" onclick="runScenario('THEFT')">Senaryo 3: Asansör/Ana Çıkış Hırsızlık Testi!</button>
+            </div>
+            <canvas id="floorCanvas" width="820" height="490"></canvas>
+        </div>
+
+        <!-- SAĞ: TELEMETRİ, KALMAN RSSI VE ALARM PANELİ -->
+        <div class="panel">
+            <h2>Canlı Telemetri &amp; Algoritma Verileri</h2>
+
+            <div class="metric-card">
+                <h4>Aktif Tıbbi Cihaz &amp; CR2032 Pil Durumu</h4>
+                <div class="kv-row"><span>Cihaz Kimliği:</span><strong>TAG-DEFIB-01 (Defibrilatör)</strong></div>
+                <div class="kv-row"><span>Kayıtlı Oda:</span><strong>ODA-101 (Yoğun Bakım)</strong></div>
+                <div class="kv-row"><span>Tespit Edilen Bölge:</span><strong id="valZone">ODA-101</strong></div>
+                <div class="kv-row"><span>Trilaterasyon Koordinatı:</span><strong id="valCoord">X: 4.2m, Y: 3.8m</strong></div>
+                <div class="kv-row"><span>LIS2DH12 Hareket Modu:</span><strong id="valMotion">Uyku (3000 ms / 4.3 µA)</strong></div>
+                <div class="kv-row"><span>CR2032 Pil Voltajı / Ömür:</span><strong>2990 mV (~4.1 Yıl)</strong></div>
+            </div>
+
+            <div class="metric-card">
+                <h4>ESP32 Gateway Kalman RSSI &amp; Mesafe</h4>
+                <div id="gwList"></div>
+            </div>
+
+            <div class="metric-card">
+                <h4>Gerçek Zamanlı Güvenlik ve Alarm Kayıtları</h4>
+                <div id="alarmLogs" class="log-box"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('floorCanvas');
+        const ctx = canvas.getContext('2d');
+        let algoMode = '3GW';
+        let isDragging = false;
+        let animTimer = null;
+
+        // Harita üzerindeki Gateway'ler (Piksel & Metre eşleşmesi: 1m = 32px)
+        const SCALE = 32;
+        const gateways = [
+            { id: 'GW-ODA-101', name: 'Oda-101 Kapı GW (32E)', x: 210, y: 185, type: 'ROOM', zone: 'ODA-101 (Yoğun Bakım)' },
+            { id: 'GW-ODA-102', name: 'Oda-102 Kapı GW (32E)', x: 460, y: 185, type: 'ROOM', zone: 'ODA-102 (Ameliyathane)' },
+            { id: 'GW-KORIDOR', name: 'Koridor Merkez GW (32E)', x: 340, y: 310, type: 'CORRIDOR', zone: 'ANA KORİDOR (Sınır İhlali)' },
+            { id: 'GW-ASANSOR', name: 'Asansör Choke-Point (32UE)', x: 640, y: 240, type: 'CHOKE', zone: 'ASANSÖR ÖNÜ (KRİTİK ÇIKIŞ)' },
+            { id: 'GW-ANACIKIS', name: 'Ana Çıkış Choke-Point (32UE)', x: 720, y: 400, type: 'CHOKE', zone: 'HASTANE ANA ÇIKIŞ (HIRSIZLIK!)' }
+        ];
+
+        const tag = { x: 160, y: 110, moving: false };
+
+        function addLog(msg, level = 'ok') {
+            const box = document.getElementById('alarmLogs');
+            const div = document.createElement('div');
+            div.className = 'log-entry ' + level;
+            const time = new Date().toLocaleTimeString('tr-TR');
+            div.textContent = `[${time}] ${msg}`;
+            box.prepend(div);
+        }
+
+        function setAlgoMode(mode) {
+            algoMode = mode;
+            document.getElementById('btnMode2GW').classList.toggle('active', mode === '2GW');
+            document.getElementById('btnMode3GW').classList.toggle('active', mode === '3GW');
+            document.getElementById('modeLabel').textContent = mode === '3GW'
+                ? 'Mod: 3-GW Trilaterasyon + Choke-Point'
+                : 'Mod: 2-GW Bölge Tespiti (Zone Detection)';
+            render();
+        }
+
+        function computeRssiAndZones() {
+            const results = gateways.map(gw => {
+                const dx = (tag.x - gw.x) / SCALE;
+                const dy = (tag.y - gw.y) / SCALE;
+                const distM = Math.max(0.3, Math.sqrt(dx * dx + dy * dy));
+                // Log-distance path loss: RSSI = -59 - 10 * 2.4 * log10(d)
+                const rssi = Math.round(-59 - 24 * Math.log10(distM));
+                return { ...gw, distM: distM.toFixed(2), rssi };
+            }).sort((a, b) => b.rssi - a.rssi);
+
+            const best = results[0];
+            document.getElementById('valZone').textContent = best.zone;
+            document.getElementById('valCoord').textContent = `X: ${(tag.x / SCALE).toFixed(1)}m, Y: ${(tag.y / SCALE).toFixed(1)}m`;
+            document.getElementById('valMotion').textContent = tag.moving
+                ? 'HAREKETLİ (300 ms Hızlı Yayın!)'
+                : 'Uyku Modu (3000 ms / 4.3 µA)';
+
+            const badge = document.getElementById('globalStatus');
+            if (best.type === 'CHOKE' && best.rssi > -68) {
+                badge.className = 'badge-status danger';
+                badge.textContent = '🚨 KRİTİK HIRSIZLIK ALARMI: ' + best.zone;
+            } else if (best.type === 'CORRIDOR' || tag.y > 200) {
+                badge.className = 'badge-status warning';
+                badge.textContent = '⚠️ SINIR İHLALİ: CİHAZ KORİDORDA';
+            } else {
+                badge.className = 'badge-status';
+                badge.textContent = '🟢 GÜVENLİ — CİHAZ KENDİ ODASINDA';
+            }
+
+            const gwHtml = results.map((g, idx) => `
+                <div class="kv-row" style="${idx < 3 ? 'color:#38bdf8;' : ''}">
+                    <span>${g.id}:</span>
+                    <strong>${g.rssi} dBm (${g.distM}m)</strong>
+                </div>
+            `).join('');
+            document.getElementById('gwList').innerHTML = gwHtml;
+
+            return results;
+        }
+
+        function render() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 1. Odaları ve Koridorları Çiz
+            ctx.strokeStyle = '#334155';
+            ctx.lineWidth = 2;
+
+            // Oda 101
+            ctx.fillStyle = 'rgba(16, 185, 129, 0.08)';
+            ctx.fillRect(40, 30, 230, 155);
+            ctx.strokeRect(40, 30, 230, 155);
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = 'bold 13px Segoe UI';
+            ctx.fillText('ODA-101 (Yoğun Bakım - Güvenli Bölge)', 55, 55);
+
+            // Oda 102
+            ctx.fillStyle = 'rgba(59, 130, 246, 0.06)';
+            ctx.fillRect(300, 30, 230, 155);
+            ctx.strokeRect(300, 30, 230, 155);
+            ctx.fillStyle = '#94a3b8';
+            ctx.fillText('ODA-102 (Ameliyathane)', 315, 55);
+
+            // Ana Koridor
+            ctx.fillStyle = 'rgba(245, 158, 11, 0.05)';
+            ctx.fillRect(40, 200, 520, 250);
+            ctx.strokeRect(40, 200, 520, 250);
+            ctx.fillStyle = '#fbbf24';
+            ctx.fillText('ANA KORİDOR (Sınır İhlali İzleme Bölgesi)', 55, 430);
+
+            // Kritik Çıkış / Asansör Bölgesi (Choke-Point)
+            ctx.fillStyle = 'rgba(239, 68, 68, 0.12)';
+            ctx.fillRect(580, 30, 210, 420);
+            ctx.strokeStyle = '#ef4444';
+            ctx.strokeRect(580, 30, 210, 420);
+            ctx.fillStyle = '#f87171';
+            ctx.fillText('KRİTİK GEÇİŞ (CHOKE-POINT)', 595, 55);
+            ctx.fillText('Asansör & Ana Çıkış Kapısı', 595, 75);
+
+            const sortedGws = computeRssiAndZones();
+
+            // 2. 3-GW Trilaterasyon Çemberlerini Çiz
+            if (algoMode === '3GW') {
+                sortedGws.slice(0, 3).forEach((gw, i) => {
+                    const radiusPx = parseFloat(gw.distM) * SCALE;
+                    ctx.beginPath();
+                    ctx.arc(gw.x, gw.y, radiusPx, 0, Math.PI * 2);
+                    ctx.strokeStyle = i === 0 ? 'rgba(56, 189, 248, 0.55)' : 'rgba(148, 163, 184, 0.3)';
+                    ctx.lineWidth = 1.5;
+                    ctx.setLineDash([5, 5]);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                });
+            }
+
+            // 3. Gateway'leri Çiz
+            gateways.forEach(gw => {
+                ctx.beginPath();
+                ctx.arc(gw.x, gw.y, 9, 0, Math.PI * 2);
+                ctx.fillStyle = gw.type === 'CHOKE' ? '#ef4444' : '#0284c7';
+                ctx.fill();
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                ctx.fillStyle = '#e2e8f0';
+                ctx.font = '11px Segoe UI';
+                ctx.fillText(gw.id, gw.x - 32, gw.y - 14);
+            });
+
+            // 4. Tıbbi Cihazı (BLE Tag) Çiz
+            ctx.beginPath();
+            ctx.arc(tag.x, tag.y, 14, 0, Math.PI * 2);
+            ctx.fillStyle = '#10b981';
+            ctx.fill();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 12px Segoe UI';
+            ctx.fillText('TAG-DEFIB-01', tag.x - 40, tag.y + 28);
+        }
+
+        // Fare ile Sürükleme
+        canvas.addEventListener('mousedown', e => {
+            const rect = canvas.getBoundingClientRect();
+            const mx = (e.clientX - rect.left) * (canvas.width / rect.width);
+            const my = (e.clientY - rect.top) * (canvas.height / rect.height);
+            if (Math.hypot(mx - tag.x, my - tag.y) < 28) {
+                isDragging = true;
+                tag.moving = true;
+            }
+        });
+
+        canvas.addEventListener('mousemove', e => {
+            if (!isDragging) return;
+            const rect = canvas.getBoundingClientRect();
+            tag.x = Math.max(25, Math.min(canvas.width - 25, (e.clientX - rect.left) * (canvas.width / rect.width)));
+            tag.y = Math.max(25, Math.min(canvas.height - 25, (e.clientY - rect.top) * (canvas.height / rect.height)));
+            render();
+        });
+
+        window.addEventListener('mouseup', () => {
+            if (isDragging) {
+                isDragging = false;
+                tag.moving = false;
+                const best = computeRssiAndZones()[0];
+                if (best.type === 'CHOKE' && best.rssi > -68) {
+                    addLog(`KRİTİK ALARM! Cihaz ${best.id} noktasında yakalandı!`, 'alarm');
+                } else if (tag.y > 200) {
+                    addLog(`Sınır İhlali: Cihaz Oda-101'den koridora çıkarıldı.`, 'warn');
+                } else {
+                    addLog(`Cihaz güvenli bölgede (${best.zone}).`, 'ok');
+                }
+                render();
+            }
+        });
+
+        // Otomatik Senaryo Oynatıcı
+        function runScenario(type) {
+            if (animTimer) clearInterval(animTimer);
+            let targetX = 160, targetY = 110;
+            if (type === 'SAFE') {
+                targetX = 155; targetY = 105;
+                addLog('Senaryo Başlatıldı: Cihaz Oda-101 içinde güvenli konumuna alınıyor.', 'ok');
+            } else if (type === 'CORRIDOR') {
+                targetX = 330; targetY = 290;
+                addLog('Senaryo Başlatıldı: Cihaz kapı eşiğinden koridora çıkarılıyor...', 'warn');
+            } else if (type === 'THEFT') {
+                targetX = 680; targetY = 320;
+                addLog('Senaryo Başlatıldı: Yetkisiz çıkış (Choke-Point) simülasyonu!', 'alarm');
+            }
+
+            tag.moving = true;
+            animTimer = setInterval(() => {
+                const dx = targetX - tag.x;
+                const dy = targetY - tag.y;
+                if (Math.hypot(dx, dy) < 4) {
+                    tag.x = targetX; tag.y = targetY;
+                    tag.moving = false;
+                    clearInterval(animTimer);
+                    if (type === 'THEFT') {
+                        addLog('🚨 HIRSIZLIK ALARMI TETİKLENDİ! Asansör/Ana Çıkış Gateway 85dB Buzzer Aktif!', 'alarm');
+                    }
+                    render();
+                    return;
+                }
+                tag.x += dx * 0.14;
+                tag.y += dy * 0.14;
+                render();
+            }, 40);
+        }
+
+        addLog('Sistem başlatıldı. 5 ESP32 Gateway ve Kalman Filtresi aktif.', 'ok');
+        render();
+    </script>
+</body>
+</html>
+

@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.HastaneBLE" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">#38BDF8</item>
+        <item name="colorPrimaryVariant">#0284C7</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">#10B981</item>
+        <item name="android:statusBarColor">#0F172A</item>
+        <item name="android:windowBackground">#090D16</item>
+    </style>
+</resources>

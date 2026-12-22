@@ -1,0 +1,14 @@
+# demo_sunum — Arduino/ESP Python kütüphaneleri
+# Kurulum: python -m pip install -r requirements.txt
+
+# Seri port iletişimi (modemcu_terminal.py, pc_sunucu_ve_tarayici.py --serial)
+pyserial>=3.5
+
+# BLE tarama (pc_sunucu_ve_tarayici.py etiket tarayici)
+bleak>=0.21
+
+# ESP8266/ESP32 seriporttan firmware yükleme (arduino-cli olmadan: esptool write_flash)
+esptool>=4.7
+
+# HTTP API testi (gateway_telemetry endpoint'i dogrulama, curl yerine)
+requests>=2.31
