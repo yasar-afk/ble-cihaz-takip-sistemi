@@ -37,11 +37,13 @@ class BleScanService : Service() {
         const val ACTION_UPDATE_CONFIG = "com.hastane.blealici.UPDATE_CONFIG"
         const val EXTRA_URL = "server_url"
         const val EXTRA_MODE = "app_mode"
+        const val EXTRA_RSSI_1M = "rssi_1m"
 
         private const val CHANNEL_ID = "hastane_ble_channel"
         private const val NOTIF_ID = 1001
         private const val TAG_TTL_MS = 5000L
-        private const val RSSI_1M_PHONE = -59.0
+        private const val PREFS_NAME = "hastane_ble_prefs"
+        private const val LABELS_CACHE_KEY = "labels_cache_json"
     }
 
     private data class MutableTag(
@@ -55,6 +57,7 @@ class BleScanService : Service() {
     )
 
     private val tagsMap = ConcurrentHashMap<String, MutableTag>()
+    private val labelCache = ConcurrentHashMap<String, String>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val httpExecutor = Executors.newSingleThreadExecutor()
 
@@ -62,6 +65,8 @@ class BleScanService : Service() {
     private var scanning = false
     private var currentMode = AppMode.FIXED_GATEWAY
     private var serverUrl = "http://192.168.137.1:8000"
+    private var rssi1mPhone = -59.0
+    private var lastLabelSyncMs = 0L
     private var lastHttpInfo = "Henüz gönderilmedi"
 
     private val scanCallback = object : ScanCallback() {
@@ -130,8 +135,18 @@ class BleScanService : Service() {
                 updateBus("El Radarı aktif — Sade mesafe taraması")
             }
 
+            if ((nowMs - lastLabelSyncMs) >= 4500L) {
+                lastLabelSyncMs = nowMs
+                syncLabelsAsync()
+            }
+
             mainHandler.postDelayed(this, 1000L)
         }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        loadCachedLabels()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -142,6 +157,9 @@ class BleScanService : Service() {
         }
         intent?.getStringExtra(EXTRA_MODE)?.let {
             currentMode = runCatching { AppMode.valueOf(it) }.getOrDefault(AppMode.FIXED_GATEWAY)
+        }
+        if (intent?.hasExtra(EXTRA_RSSI_1M) == true) {
+            rssi1mPhone = intent.getDoubleExtra(EXTRA_RSSI_1M, -59.0)
         }
 
         when (intent?.action) {
@@ -308,6 +326,55 @@ class BleScanService : Service() {
         }
     }
 
+    private fun loadCachedLabels() {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(LABELS_CACHE_KEY, null) ?: return
+        runCatching {
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                labelCache[k.uppercase()] = obj.getString(k)
+            }
+        }
+    }
+
+    private fun syncLabelsAsync() {
+        val targetUrl = "$serverUrl/api/state"
+        httpExecutor.execute {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 1500
+                    readTimeout = 1500
+                }
+                if (conn.responseCode == 200) {
+                    val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val root = JSONObject(text)
+                    val arr = root.optJSONArray("tags") ?: return@execute
+                    val cacheObj = JSONObject()
+                    for (i in 0 until arr.length()) {
+                        val item = arr.getJSONObject(i)
+                        val mac = item.optString("mac", "").uppercase()
+                        val label = item.optString("label", "")
+                        if (mac.isNotBlank() && label.isNotBlank()) {
+                            labelCache[mac] = label
+                            cacheObj.put(mac, label)
+                        }
+                    }
+                    getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(LABELS_CACHE_KEY, cacheObj.toString())
+                        .apply()
+                }
+            } catch (_: Exception) {
+            } finally {
+                conn?.disconnect()
+            }
+        }
+    }
+
     private fun updateBus(statusText: String) {
         val nowMs = SystemClock.elapsedRealtime()
         val list = tagsMap.values
@@ -317,10 +384,11 @@ class BleScanService : Service() {
             }
             .map {
                 val ageSec = (nowMs - it.lastSeenElapsedMs) / 1000.0
-                val dist = rssiToDistance(it.kalmanRssi, RSSI_1M_PHONE, 2.4)
+                val dist = rssiToDistance(it.kalmanRssi, rssi1mPhone, 2.4)
+                val friendly = labelCache[it.mac]
                 TagSnapshot(
                     mac = it.mac,
-                    name = it.name,
+                    name = if (!friendly.isNullOrBlank()) friendly else it.name,
                     rawRssi = it.rawRssi,
                     kalmanRssi = it.kalmanRssi,
                     distanceM = dist,
@@ -334,6 +402,7 @@ class BleScanService : Service() {
             scanning = scanning,
             mode = currentMode,
             serverUrl = serverUrl,
+            rssi1mPhone = rssi1mPhone,
             statusText = statusText,
             httpText = lastHttpInfo,
             tags = list

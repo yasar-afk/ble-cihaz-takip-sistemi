@@ -20,6 +20,7 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <WiFiUdp.h>
 #include <HTTPClient.h>
 #include <BLEDevice.h>
 #include <BLEUtils.h>
@@ -161,6 +162,50 @@ class DoorScanCallbacks : public BLEAdvertisedDeviceCallbacks {
 BLEScan* pBLEScan = nullptr;
 BLEAdvertising* pAdvertising = nullptr;
 uint32_t lastPostMs = 0;
+String activeServerUrl = SERVER_URL;
+int httpFailStreak = 0;
+#define UDP_DISCOVERY_PORT 8001
+
+bool discoverServerViaUdp() {
+    if (WiFi.status() != WL_CONNECTED) return false;
+    WiFiUDP udp;
+    if (!udp.begin(0)) return false;
+
+    const char* msg = "DISCOVER_BLE_SERVER";
+    IPAddress bcast(255, 255, 255, 255);
+    udp.beginPacket(bcast, UDP_DISCOVERY_PORT);
+    udp.write((const uint8_t*)msg, strlen(msg));
+    udp.endPacket();
+
+    // Aynı alt ağ yayın adresini de dene
+    IPAddress lip = WiFi.localIP();
+    IPAddress subBcast(lip[0], lip[1], lip[2], 255);
+    udp.beginPacket(subBcast, UDP_DISCOVERY_PORT);
+    udp.write((const uint8_t*)msg, strlen(msg));
+    udp.endPacket();
+
+    uint32_t t0 = millis();
+    char buf[96];
+    while ((millis() - t0) < 900) {
+        int pktLen = udp.parsePacket();
+        if (pktLen > 0) {
+            int n = udp.read(buf, sizeof(buf) - 1);
+            buf[n > 0 ? n : 0] = '\0';
+            String resp(buf);
+            if (resp.startsWith("BLE_SERVER_OK|")) {
+                String portStr = resp.substring(14);
+                portStr.trim();
+                activeServerUrl = "http://" + udp.remoteIP().toString() + ":" + portStr + "/api/gateway_telemetry";
+                Serial.printf("[KESIF] Sunucu bulundu: %s\n", activeServerUrl.c_str());
+                udp.stop();
+                return true;
+            }
+        }
+        delay(20);
+    }
+    udp.stop();
+    return false;
+}
 
 // ======================== 4. WI-FI VE HTTP GÖNDERİMİ ========================
 void connectWifi() {
@@ -228,6 +273,7 @@ void postGatewayTelemetry() {
 
     if (WiFi.status() != WL_CONNECTED) {
         connectWifi();
+    discoverServerViaUdp();
         if (WiFi.status() != WL_CONNECTED) {
             Serial.println("[HTTP] WiFi yok -> sadece seri telemetri gonderildi (yedek mod)");
             return;
@@ -239,11 +285,21 @@ void postGatewayTelemetry() {
     http.setConnectTimeout(HTTP_TIMEOUT_MS);
     http.setTimeout(HTTP_TIMEOUT_MS);
     http.setReuse(false);
-    http.begin(SERVER_URL);
+    http.begin(activeServerUrl);
     http.addHeader("Content-Type", "application/json");
 
     int code = http.POST(payload);
     http.end();
+
+    if (code <= 0) {
+        httpFailStreak++;
+        if (httpFailStreak >= 2) {
+            httpFailStreak = 0;
+            discoverServerViaUdp();
+        }
+    } else {
+        httpFailStreak = 0;
+    }
 
     Serial.printf("[POST] %s | HTTP=%d | Aktif Etiket=%d\n", GATEWAY_ID, code, sentCount);
     for (int i = 0; i < MAX_TAGS; i++) {
@@ -266,6 +322,7 @@ void setup() {
     }
 
     connectWifi();
+    discoverServerViaUdp();
 
     BLEDevice::init(GATEWAY_ID);
     pBLEScan = BLEDevice::getScan();

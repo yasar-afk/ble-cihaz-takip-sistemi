@@ -261,6 +261,28 @@
                        oninput="updateThreshold(this.value)">
             </div>
 
+            <div class="calib-box">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <strong>Oda (m):</strong>
+                    En <input id="inRoomW" type="number" min="2" max="30" step="0.5" value="6.0" style="width:56px; background:#1e293b; color:#fff; border:1px solid #475569; border-radius:4px; padding:3px 6px;">
+                    Boy <input id="inRoomH" type="number" min="2" max="30" step="0.5" value="5.0" style="width:56px; background:#1e293b; color:#fff; border:1px solid #475569; border-radius:4px; padding:3px 6px;">
+                    <button onclick="saveRoomSize()">Oda Ölçüsünü Kaydet</button>
+                </div>
+                <span style="color:#94a3b8;">Alıcı ikonlarını krokide sürükleyip konumlandırabilirsiniz</span>
+            </div>
+
+            <div class="calib-box">
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <strong>1m Etiket Kalibrasyonu:</strong>
+                    <span id="refMapText" style="color:#94a3b8; font-family:Consolas, monospace;">PC:-59 | Kapı:-62 | Tel:-59</span>
+                </div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <button onclick="calibrateGateway('PC-ODA')">💻 PC 1m</button>
+                    <button onclick="calibrateGateway('GW-KAPI')">📡 Kapı 1m</button>
+                    <button onclick="calibrateGateway('GW-TELEFON')">📱 Tel 1m</button>
+                </div>
+            </div>
+
             <div class="controls">
                 <span style="font-size:12px; color:#94a3b8; font-weight:700;">Demo Test (Donanımsız Önizleme):</span>
                 <button class="btn-ok" onclick="simAction('ODADA')">Masaya Koy (Güvenli)</button>
@@ -377,6 +399,94 @@
             fetchState();
         }
 
+        async function calibrateGateway(gwId) {
+            const res = await fetch(`${API_BASE}/api/calibrate_gateway`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ gateway_id: gwId })
+            });
+            if (!res.ok) {
+                alert(`${gwId} son 4 saniyede bir JDY-23 etiketi görmedi. Etiketi ${gwId} cihazının 1m önüne koyup tekrar basın.`);
+                return;
+            }
+            fetchState();
+        }
+
+        async function saveRoomSize(customPositions) {
+            const rw = Number(document.getElementById('inRoomW').value) || 6.0;
+            const rh = Number(document.getElementById('inRoomH').value) || 5.0;
+            const payload = { room_w: rw, room_h: rh };
+            if (customPositions) payload.gateway_positions = customPositions;
+            await fetch(`${API_BASE}/api/room_config`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            fetchState();
+        }
+
+        let dragGwId = null;
+        let dragPositions = null;
+
+        function roomBounds() {
+            return { x0: 38, y0: 62, w: 404, h: 276 };
+        }
+
+        function mToCanvas(xm, ym, rw, rh) {
+            const b = roomBounds();
+            return {
+                x: b.x0 + (Math.max(0, Math.min(rw, xm)) / rw) * b.w,
+                y: b.y0 + (Math.max(0, Math.min(rh, ym)) / rh) * b.h
+            };
+        }
+
+        function canvasToM(px, py, rw, rh) {
+            const b = roomBounds();
+            return [
+                Number(Math.max(0.1, Math.min(rw - 0.1, ((px - b.x0) / b.w) * rw)).toFixed(2)),
+                Number(Math.max(0.1, Math.min(rh - 0.1, ((py - b.y0) / b.h) * rh)).toFixed(2))
+            ];
+        }
+
+        canvas.addEventListener('mousedown', e => {
+            const rect = canvas.getBoundingClientRect();
+            const px = (e.clientX - rect.left) * (canvas.width / rect.width);
+            const py = (e.clientY - rect.top) * (canvas.height / rect.height);
+            const rw = latestState.room?.w || 6.0;
+            const rh = latestState.room?.h || 5.0;
+            const posMap = latestState.room?.gateway_positions || {
+                'PC-ODA': [0.4, 0.4], 'GW-KAPI': [5.6, 0.4], 'GW-TELEFON': [3.0, 4.6]
+            };
+            for (const gwId of ['PC-ODA', 'GW-KAPI', 'GW-TELEFON']) {
+                const c = posMap[gwId] || [1, 1];
+                const pt = mToCanvas(c[0], c[1], rw, rh);
+                if (Math.hypot(px - pt.x, py - pt.y) <= 22) {
+                    dragGwId = gwId;
+                    dragPositions = JSON.parse(JSON.stringify(posMap));
+                    break;
+                }
+            }
+        });
+
+        canvas.addEventListener('mousemove', e => {
+            if (!dragGwId) return;
+            const rect = canvas.getBoundingClientRect();
+            const px = (e.clientX - rect.left) * (canvas.width / rect.width);
+            const py = (e.clientY - rect.top) * (canvas.height / rect.height);
+            const rw = latestState.room?.w || 6.0;
+            const rh = latestState.room?.h || 5.0;
+            dragPositions[dragGwId] = canvasToM(px, py, rw, rh);
+            drawScene();
+        });
+
+        window.addEventListener('mouseup', () => {
+            if (!dragGwId) return;
+            const toSave = dragPositions;
+            dragGwId = null;
+            dragPositions = null;
+            saveRoomSize(toSave);
+        });
+
         function stateText(s) {
             if (s === 'ODADA') return 'ODADA (GÜVENLİ)';
             if (s === 'KAPIDA') return 'KAPI EŞİĞİ (UYARI)';
@@ -423,30 +533,41 @@
             ctx.fillStyle = '#fca5a5';
             ctx.fillText('KORİDOR / ODA DIŞI (ALARM)', 480, 48);
 
+            const roomW = latestState.room?.w || 6.0;
+            const roomH = latestState.room?.h || 5.0;
+            const gwPositions = dragPositions || latestState.room?.gateway_positions || {
+                'PC-ODA': [0.4, 0.4],
+                'GW-KAPI': [roomW - 0.4, 0.4],
+                'GW-TELEFON': [roomW / 2, roomH - 0.4]
+            };
+
+            const pcPt = mToCanvas(gwPositions['PC-ODA'][0], gwPositions['PC-ODA'][1], roomW, roomH);
+            const doorPt = mToCanvas(gwPositions['GW-KAPI'][0], gwPositions['GW-KAPI'][1], roomW, roomH);
+            const phonePt = mToCanvas(gwPositions['GW-TELEFON'][0], gwPositions['GW-TELEFON'][1], roomW, roomH);
+
             // Masa & Bilgisayar İkonu (PC-ODA)
-            ctx.fillStyle = '#1e293b';
+            ctx.beginPath();
+            ctx.arc(pcPt.x, pcPt.y, 16, 0, Math.PI * 2);
+            ctx.fillStyle = latestState.gateways['PC-ODA']?.online ? '#0284c7' : '#334155';
+            ctx.fill();
             ctx.strokeStyle = '#38bdf8';
-            ctx.lineWidth = 2;
-            ctx.fillRect(55, 145, 95, 100);
-            ctx.strokeRect(55, 145, 95, 100);
-            ctx.fillStyle = '#38bdf8';
-            ctx.font = 'bold 12px Segoe UI';
-            ctx.fillText('💻 MASA / PC', 64, 190);
-            ctx.fillStyle = '#94a3b8';
-            ctx.font = '11px Consolas';
-            ctx.fillText('PC-ODA', 78, 210);
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+            ctx.fillStyle = '#bae6fd';
+            ctx.font = 'bold 11px Segoe UI';
+            ctx.fillText(`💻 PC-ODA (${gwPositions['PC-ODA'][0]}m,${gwPositions['PC-ODA'][1]}m)`, pcPt.x - 40, pcPt.y - 22);
 
             // Kapıdaki ESP32-C3 İkonu (GW-KAPI)
             ctx.beginPath();
-            ctx.arc(460, 110, 16, 0, Math.PI * 2);
+            ctx.arc(doorPt.x, doorPt.y, 16, 0, Math.PI * 2);
             ctx.fillStyle = latestState.gateways['GW-KAPI']?.online ? '#f59e0b' : '#475569';
             ctx.fill();
             ctx.strokeStyle = '#ffffff';
             ctx.lineWidth = 2.5;
             ctx.stroke();
             ctx.fillStyle = '#fcd34d';
-            ctx.font = 'bold 12px Segoe UI';
-            ctx.fillText('📡 ESP32-C3 (GW-KAPI)', 375, 84);
+            ctx.font = 'bold 11px Segoe UI';
+            ctx.fillText(`📡 GW-KAPI (${gwPositions['GW-KAPI'][0]}m,${gwPositions['GW-KAPI'][1]}m)`, doorPt.x - 58, doorPt.y - 22);
 
             // PC <-> ESP32-C3 Canlı Mesafe Çizgisi
             const c3Link = latestState.c3_pc_link;
@@ -456,13 +577,13 @@
                 ctx.strokeStyle = '#38bdf8';
                 ctx.lineWidth = 2;
                 ctx.beginPath();
-                ctx.moveTo(150, 185);
-                ctx.lineTo(445, 115);
+                ctx.moveTo(pcPt.x, pcPt.y);
+                ctx.lineTo(doorPt.x, doorPt.y);
                 ctx.stroke();
                 ctx.restore();
 
-                const mx = 295;
-                const my = 142;
+                const mx = (pcPt.x + doorPt.x) / 2;
+                const my = (pcPt.y + doorPt.y) / 2;
                 ctx.fillStyle = '#0f172a';
                 ctx.fillRect(mx - 42, my - 13, 84, 22);
                 ctx.strokeStyle = '#38bdf8';
@@ -475,7 +596,7 @@
 
             // 3. Köşe: Telefondaki Alıcı İkonu (GW-TELEFON)
             ctx.beginPath();
-            ctx.arc(240, 344, 14, 0, Math.PI * 2);
+            ctx.arc(phonePt.x, phonePt.y, 15, 0, Math.PI * 2);
             ctx.fillStyle = latestState.gateways['GW-TELEFON']?.online ? '#a855f7' : '#475569';
             ctx.fill();
             ctx.strokeStyle = '#ffffff';
@@ -483,22 +604,22 @@
             ctx.stroke();
             ctx.fillStyle = '#e9d5ff';
             ctx.font = 'bold 11px Segoe UI';
-            ctx.fillText('📱 Telefon (GW-TELEFON)', 170, 324);
+            ctx.fillText(`📱 GW-TELEFON (${gwPositions['GW-TELEFON'][0]}m,${gwPositions['GW-TELEFON'][1]}m)`, phonePt.x - 65, phonePt.y + 28);
 
             // Etiketleri Çiz
-            const roomW = latestState.room?.w || 6.0;
-            const roomH = latestState.room?.h || 5.0;
             latestState.tags.forEach((tag, idx) => {
                 let tx = 250;
                 let ty = 115 + (idx % 4) * 58;
 
                 if (tag.state === 'ODADA') {
                     if (tag.trilaterated && tag.xm != null && tag.ym != null) {
-                        tx = 38 + (Math.max(0, Math.min(roomW, tag.xm)) / roomW) * 404;
-                        ty = 62 + (Math.max(0, Math.min(roomH, tag.ym)) / roomH) * 265;
+                        const pt = mToCanvas(tag.xm, tag.ym, roomW, roomH);
+                        tx = pt.x;
+                        ty = pt.y;
                     } else if (tag.pc_dist != null && tag.door_dist != null) {
                         const ratio = tag.pc_dist / Math.max(0.4, tag.pc_dist + tag.door_dist);
-                        tx = 165 + Math.min(1, Math.max(0, ratio)) * 225;
+                        tx = pcPt.x + Math.min(1, Math.max(0, ratio)) * (doorPt.x - pcPt.x);
+                        ty = pcPt.y + Math.min(1, Math.max(0, ratio)) * (doorPt.y - pcPt.y) + 45;
                     } else {
                         tx = 230;
                     }
@@ -573,13 +694,23 @@
                 sysPill.textContent = '🔌 GW-SISTEM (ModemCU): Bekleniyor';
             }
 
-            // Eşik senkronu
+            // Eşik, oda boyutu ve referans dBm senkronu
             if (data.config && typeof data.config.door_threshold_dbm === 'number') {
                 const slider = document.getElementById('thrSlider');
                 if (document.activeElement !== slider) {
                     slider.value = data.config.door_threshold_dbm;
                     document.getElementById('thrVal').textContent = `${data.config.door_threshold_dbm} dBm`;
                 }
+            }
+            if (data.room) {
+                const inW = document.getElementById('inRoomW');
+                const inH = document.getElementById('inRoomH');
+                if (document.activeElement !== inW && data.room.w) inW.value = data.room.w;
+                if (document.activeElement !== inH && data.room.h) inH.value = data.room.h;
+            }
+            if (data.rssi_1m) {
+                document.getElementById('refMapText').textContent =
+                    `PC:${data.rssi_1m['PC-ODA'] ?? -59} | Kapı:${data.rssi_1m['GW-KAPI'] ?? -62} | Tel:${data.rssi_1m['GW-TELEFON'] ?? -59} dBm`;
             }
 
             // Alarm bandı

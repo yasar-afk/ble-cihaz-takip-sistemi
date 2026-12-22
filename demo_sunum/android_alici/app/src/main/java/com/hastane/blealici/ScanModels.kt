@@ -51,6 +51,7 @@ data class ServiceStatusSnapshot(
     val scanning: Boolean = false,
     val mode: AppMode = AppMode.FIXED_GATEWAY,
     val serverUrl: String = "http://192.168.137.1:8000",
+    val rssi1mPhone: Double = -59.0,
     val statusText: String = "Hazır (Tarama kapalı)",
     val httpText: String = "—",
     val tags: List<TagSnapshot> = emptyList()

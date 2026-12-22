@@ -25,7 +25,11 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
 import java.util.Locale
+import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
 
@@ -33,8 +37,10 @@ class MainActivity : AppCompatActivity() {
 
     private val prefs by lazy { getSharedPreferences("hastane_ble_prefs", Context.MODE_PRIVATE) }
     private val uiHandler = Handler(Looper.getMainLooper())
+    private val discoveryExecutor = Executors.newSingleThreadExecutor()
 
     private lateinit var etServerUrl: EditText
+    private lateinit var btnDiscoverServer: Button
     private lateinit var btnSaveUrl: Button
     private lateinit var btnModeFixed: Button
     private lateinit var btnModeRadar: Button
@@ -42,9 +48,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swKeepScreen: SwitchCompat
     private lateinit var tvStatus: TextView
     private lateinit var tvTagHeader: TextView
+    private lateinit var tvRefInfo: TextView
+    private lateinit var btnRefMinus: Button
+    private lateinit var btnRefPlus: Button
     private lateinit var llTagContainer: LinearLayout
 
     private var selectedMode: AppMode = AppMode.FIXED_GATEWAY
+    private var rssi1mPhone: Double = -59.0
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -81,6 +91,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         etServerUrl = findViewById(R.id.etServerUrl)
+        btnDiscoverServer = findViewById(R.id.btnDiscoverServer)
         btnSaveUrl = findViewById(R.id.btnSaveUrl)
         btnModeFixed = findViewById(R.id.btnModeFixed)
         btnModeRadar = findViewById(R.id.btnModeRadar)
@@ -88,15 +99,34 @@ class MainActivity : AppCompatActivity() {
         swKeepScreen = findViewById(R.id.swKeepScreen)
         tvStatus = findViewById(R.id.tvStatus)
         tvTagHeader = findViewById(R.id.tvTagHeader)
+        tvRefInfo = findViewById(R.id.tvRefInfo)
+        btnRefMinus = findViewById(R.id.btnRefMinus)
+        btnRefPlus = findViewById(R.id.btnRefPlus)
         llTagContainer = findViewById(R.id.llTagContainer)
 
         val savedUrl = prefs.getString("server_url", "http://192.168.137.1:8000")!!
         val savedModeStr = prefs.getString("mode", AppMode.FIXED_GATEWAY.name)!!
         selectedMode = runCatching { AppMode.valueOf(savedModeStr) }.getOrDefault(AppMode.FIXED_GATEWAY)
+        rssi1mPhone = prefs.getFloat("rssi_1m_phone", -59.0f).toDouble()
 
         etServerUrl.setText(savedUrl)
+        updateRefText()
         applyKeepScreen(swKeepScreen.isChecked)
         updateModeButtons()
+
+        btnDiscoverServer.setOnClickListener {
+            discoverServerViaUdp()
+        }
+
+        btnRefMinus.setOnClickListener {
+            rssi1mPhone = max(-75.0, rssi1mPhone - 1.0)
+            saveAndPushRef()
+        }
+
+        btnRefPlus.setOnClickListener {
+            rssi1mPhone = min(-45.0, rssi1mPhone + 1.0)
+            saveAndPushRef()
+        }
 
         btnSaveUrl.setOnClickListener {
             val cleaned = etServerUrl.text.toString().trim().trimEnd('/')
@@ -205,6 +235,66 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateRefText() {
+        tvRefInfo.text = String.format(Locale.US, "Ref 1m: %.0f dBm", rssi1mPhone)
+    }
+
+    private fun saveAndPushRef() {
+        prefs.edit().putFloat("rssi_1m_phone", rssi1mPhone.toFloat()).apply()
+        updateRefText()
+        if (ScanStateBus.snapshot.scanning) {
+            sendServiceAction(BleScanService.ACTION_UPDATE_CONFIG)
+        }
+    }
+
+    private fun discoverServerViaUdp() {
+        btnDiscoverServer.isEnabled = false
+        btnDiscoverServer.text = "..."
+        discoveryExecutor.execute {
+            var foundUrl: String? = null
+            var sock: DatagramSocket? = null
+            try {
+                sock = DatagramSocket().apply {
+                    broadcast = true
+                    soTimeout = 1500
+                }
+                val data = "DISCOVER_BLE_SERVER".toByteArray(Charsets.UTF_8)
+                val pkt = DatagramPacket(data, data.size, InetAddress.getByName("255.255.255.255"), 8001)
+                sock.send(pkt)
+
+                val rxBuf = ByteArray(128)
+                val rxPkt = DatagramPacket(rxBuf, rxBuf.size)
+                sock.receive(rxPkt)
+                val resp = String(rxPkt.data, 0, rxPkt.length, Charsets.UTF_8).trim()
+                if (resp.startsWith("BLE_SERVER_OK|")) {
+                    val port = resp.substringAfter("|").trim()
+                    val ip = rxPkt.address.hostAddress
+                    if (!ip.isNullOrBlank()) {
+                        foundUrl = "http://$ip:$port"
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                sock?.close()
+            }
+
+            uiHandler.post {
+                btnDiscoverServer.isEnabled = true
+                btnDiscoverServer.text = "Bul"
+                if (foundUrl != null) {
+                    etServerUrl.setText(foundUrl)
+                    prefs.edit().putString("server_url", foundUrl).apply()
+                    if (ScanStateBus.snapshot.scanning) {
+                        sendServiceAction(BleScanService.ACTION_UPDATE_CONFIG)
+                    }
+                    Toast.makeText(this, "Sunucu bulundu: $foundUrl", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "Ağda sunucu bulunamadı (aynı Wi-Fi & Firewall 8001 kontrol edin).", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     private fun startScanService() {
         val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         if (lm != null && !LocationManagerCompat.isLocationEnabled(lm)) {
@@ -220,6 +310,7 @@ class MainActivity : AppCompatActivity() {
             action = BleScanService.ACTION_START
             putExtra(BleScanService.EXTRA_URL, url)
             putExtra(BleScanService.EXTRA_MODE, selectedMode.name)
+            putExtra(BleScanService.EXTRA_RSSI_1M, rssi1mPhone)
         }
         ContextCompat.startForegroundService(this, intent)
     }
@@ -230,6 +321,7 @@ class MainActivity : AppCompatActivity() {
             this.action = action
             putExtra(BleScanService.EXTRA_URL, url)
             putExtra(BleScanService.EXTRA_MODE, selectedMode.name)
+            putExtra(BleScanService.EXTRA_RSSI_1M, rssi1mPhone)
         }
         startService(intent)
     }

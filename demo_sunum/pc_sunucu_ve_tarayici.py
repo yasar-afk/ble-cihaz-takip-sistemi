@@ -49,11 +49,15 @@ CONFIG_FILE = BASE_DIR / "tags_config.json"
 DEFAULT_CONFIG = {
     "door_threshold_dbm": -62.0,  # Kapıdaki ESP32-C3 bu değerden güçlü okuyunca "KAPIDA"
     "exit_weak_dbm": -76.0,       # Kapıdan geçtikten sonra bu değerin altına inerse çıkış sayılır
+    "corridor_threshold_dbm": -68.0,  # Opsiyonel GW-KORIDOR alıcısı bu değerde anında alarm verir
     "hysteresis_dbm": 6.0,        # Masa <-> Kapı geçişinde zıplamayı önleyen fark
+    "door_confirm_count": 2,      # KAPIDA geçişi için ardışık paket sayısı (zıplama önler)
+    "room_confirm_count": 3,      # ODADA dönüşü için ardışık paket sayısı
     "rssi_1m": {
         "PC-ODA": -59.0,
         "GW-KAPI": -62.0,
         "GW-TELEFON": -59.0,
+        "GW-KORIDOR": -62.0,
     },
     "room_w": 6.0,
     "room_h": 5.0,
@@ -179,6 +183,8 @@ def _ensure_tag(mac: str, raw_name: str = "JDY-23") -> dict:
             "state": "ODADA",      # ODADA | KAPIDA | ODADAN_CIKTI | SINYAL_YOK
             "was_at_door": False,
             "last_door_ts": 0.0,
+            "door_streak": 0,
+            "room_streak": 0,
             "last_any_seen_ts": time.monotonic(),
             "simulated": False,
         }
@@ -209,28 +215,34 @@ def ingest_reading(gw_id: str, mac: str, raw_name: str, rssi: float, pre_filtere
             "raw": int(round(rssi)),
             "ts": now,
         }
-        evaluate_tag_locked(tag, now)
+        evaluate_tag_locked(tag, now, on_new_sample=True)
 
 
-def evaluate_tag_locked(tag: dict, now: float) -> None:
+def evaluate_tag_locked(tag: dict, now: float, on_new_sample: bool = False) -> None:
     if tag.get("simulated"):
         return
 
     door_thr = float(app_config.get("door_threshold_dbm", -62.0))
     exit_weak = float(app_config.get("exit_weak_dbm", -76.0))
+    corr_thr = float(app_config.get("corridor_threshold_dbm", -68.0))
     hyst = float(app_config.get("hysteresis_dbm", 6.0))
+    door_need = int(app_config.get("door_confirm_count", 2))
+    room_need = int(app_config.get("room_confirm_count", 3))
 
     pc_rec = tag["readings"].get("PC-ODA")
     door_rec = tag["readings"].get("GW-KAPI")
     phone_rec = tag["readings"].get("GW-TELEFON")
+    corr_rec = tag["readings"].get("GW-KORIDOR")
 
     pc_fresh = pc_rec is not None and (now - pc_rec["ts"]) <= RSSI_TTL_SEC
     door_fresh = door_rec is not None and (now - door_rec["ts"]) <= RSSI_TTL_SEC
     phone_fresh = phone_rec is not None and (now - phone_rec["ts"]) <= RSSI_TTL_SEC
+    corr_fresh = corr_rec is not None and (now - corr_rec["ts"]) <= RSSI_TTL_SEC
 
     pc_rssi = pc_rec["rssi"] if pc_fresh else None
     door_rssi = door_rec["rssi"] if door_fresh else None
     phone_rssi = phone_rec["rssi"] if phone_fresh else None
+    corr_rssi = corr_rec["rssi"] if corr_fresh else None
     room_rssi_list = [r for r in (pc_rssi, phone_rssi) if r is not None]
     room_rssi = max(room_rssi_list) if room_rssi_list else None
 
@@ -240,35 +252,57 @@ def evaluate_tag_locked(tag: dict, now: float) -> None:
     prev_state = tag["state"]
     new_state = prev_state
 
-    # 1) Oda alıcısı (PC/Telefon) ve kapı alıcısı birlikte canlı görüyorsa
-    if room_rssi is not None and door_fresh:
-        if door_rssi >= door_thr or (door_rssi - room_rssi) >= hyst:
-            new_state = "KAPIDA"
-            tag["was_at_door"] = True
-            tag["last_door_ts"] = now
-        elif (room_rssi - door_rssi) >= 4.0 or (room_rssi >= -65.0 and door_rssi < -70.0):
-            new_state = "ODADA"
-            tag["was_at_door"] = False
-        elif prev_state == "ODADAN_CIKTI" and room_rssi >= -68.0:
-            new_state = "ODADA"
-            tag["was_at_door"] = False
+    # 0) Opsiyonel GW-KORIDOR (kapı dışı) alıcısı güçlüyse sıfır gecikmeyle çıkış alarmı
+    if corr_fresh and corr_rssi >= corr_thr and (room_rssi is None or corr_rssi >= room_rssi):
+        new_state = "ODADAN_CIKTI"
+        tag["was_at_door"] = True
+        tag["door_streak"] = 0
+        tag["room_streak"] = 0
+
+    # 1) Oda alıcısı (PC/Telefon) ve kapı alıcısı birlikte canlı görüyorsa (debounced)
+    elif room_rssi is not None and door_fresh:
+        is_door_hit = (door_rssi >= door_thr) or ((door_rssi - room_rssi) >= hyst)
+        is_room_hit = ((room_rssi - door_rssi) >= 5.0) or (room_rssi >= -65.0 and door_rssi < (door_thr - 5.0))
+        if on_new_sample:
+            if is_door_hit:
+                tag["door_streak"] = tag.get("door_streak", 0) + 1
+                tag["room_streak"] = 0
+                if tag["door_streak"] >= door_need:
+                    new_state = "KAPIDA"
+                    tag["was_at_door"] = True
+                    tag["last_door_ts"] = now
+            elif is_room_hit:
+                tag["room_streak"] = tag.get("room_streak", 0) + 1
+                tag["door_streak"] = 0
+                if prev_state == "ODADA" or tag["room_streak"] >= room_need:
+                    if prev_state != "ODADAN_CIKTI" or room_rssi >= -68.0:
+                        new_state = "ODADA"
+                        tag["was_at_door"] = False
 
     elif door_fresh and room_rssi is None:
-        if door_rssi >= door_thr:
-            new_state = "KAPIDA"
-            tag["was_at_door"] = True
-            tag["last_door_ts"] = now
-        elif tag["was_at_door"] and door_rssi <= exit_weak:
-            # Kapıdan pik yaptıktan sonra sinyal çok düştüyse koridora çıktı
-            new_state = "ODADAN_CIKTI"
-        elif not room_gw_online and prev_state != "ODADAN_CIKTI":
-            # Tek gateway modunda normal uzaklıktaysa
-            new_state = "ODADA"
+        if on_new_sample:
+            if door_rssi >= door_thr:
+                tag["door_streak"] = tag.get("door_streak", 0) + 1
+                tag["room_streak"] = 0
+                if tag["door_streak"] >= door_need:
+                    new_state = "KAPIDA"
+                    tag["was_at_door"] = True
+                    tag["last_door_ts"] = now
+            elif tag["was_at_door"] and door_rssi <= exit_weak:
+                new_state = "ODADAN_CIKTI"
+            elif not room_gw_online and prev_state != "ODADAN_CIKTI" and door_rssi < (door_thr - 4.0):
+                tag["room_streak"] = tag.get("room_streak", 0) + 1
+                tag["door_streak"] = 0
+                if prev_state == "ODADA" or tag["room_streak"] >= room_need:
+                    new_state = "ODADA"
 
     elif room_rssi is not None and not door_fresh:
-        if room_rssi >= -74.0:
-            new_state = "ODADA"
-            tag["was_at_door"] = False
+        if on_new_sample and room_rssi >= -72.0:
+            tag["room_streak"] = tag.get("room_streak", 0) + 1
+            tag["door_streak"] = 0
+            if prev_state == "ODADA" or tag["room_streak"] >= 2:
+                new_state = "ODADA"
+                tag["was_at_door"] = False
 
     else:
         # Hiçbir alıcı şu an duymuyor
@@ -379,7 +413,12 @@ def build_state_snapshot() -> dict:
         return {
             "gateways": gateways,
             "pc_ble": pc_ble_status,
-            "room": {"w": room_w, "h": room_h},
+            "room": {
+                "w": room_w,
+                "h": room_h,
+                "gateway_positions": gw_pos,
+            },
+            "rssi_1m": rssi_1m_map,
             "c3_pc_link": {
                 "active": c3_active,
                 "mac": c3_pc_link.get("mac"),
@@ -619,6 +658,47 @@ class DemoHandler(SimpleHTTPRequestHandler):
                 save_config(app_config)
             return self._send_json({"ok": True, "config": app_config})
 
+        if parsed.path == "/api/room_config":
+            with state_lock:
+                rw = max(2.0, min(float(body.get("room_w", app_config.get("room_w", 6.0))), 30.0))
+                rh = max(2.0, min(float(body.get("room_h", app_config.get("room_h", 5.0))), 30.0))
+                app_config["room_w"] = round(rw, 2)
+                app_config["room_h"] = round(rh, 2)
+                if isinstance(body.get("gateway_positions"), dict):
+                    pos_map = app_config.setdefault("gateway_positions", {})
+                    for gw_k, coords in body["gateway_positions"].items():
+                        if isinstance(coords, (list, tuple)) and len(coords) >= 2:
+                            gx = round(max(0.1, min(float(coords[0]), rw - 0.1)), 2)
+                            gy = round(max(0.1, min(float(coords[1]), rh - 0.1)), 2)
+                            pos_map[gw_k] = [gx, gy]
+                save_config(app_config)
+            return self._send_json({"ok": True, "room_w": app_config["room_w"], "room_h": app_config["room_h"], "gateway_positions": app_config["gateway_positions"]})
+
+        if parsed.path == "/api/calibrate_gateway":
+            gw_id = str(body.get("gateway_id", "")).strip()
+            target_mac = str(body.get("mac", "")).strip().upper()
+            if gw_id not in ("PC-ODA", "GW-KAPI", "GW-TELEFON", "GW-KORIDOR"):
+                return self._send_json({"ok": False, "error": "Gecersiz gateway_id"}, status=400)
+            now = time.monotonic()
+            with state_lock:
+                chosen = None
+                if target_mac and target_mac in tags_store:
+                    rec = tags_store[target_mac]["readings"].get(gw_id)
+                    if rec and (now - rec["ts"]) <= RSSI_TTL_SEC:
+                        chosen = float(rec["rssi"])
+                else:
+                    for t in tags_store.values():
+                        rec = t["readings"].get(gw_id)
+                        if rec and (now - rec["ts"]) <= RSSI_TTL_SEC:
+                            chosen = float(rec["rssi"])
+                            break
+                if chosen is None:
+                    return self._send_json({"ok": False, "error": f"{gw_id} son 4 sn icinde etiket gormedi"}, status=400)
+                app_config.setdefault("rssi_1m", {})[gw_id] = round(chosen, 1)
+                save_config(app_config)
+                add_event("info", gw_id, gw_id, f"1m referans sinyali {app_config['rssi_1m'][gw_id]} dBm kalibre edildi")
+            return self._send_json({"ok": True, "gateway_id": gw_id, "rssi_1m": app_config["rssi_1m"][gw_id]})
+
         if parsed.path == "/api/c3_calibrate":
             with state_lock:
                 if "rssi_1m" in body:
@@ -689,8 +769,33 @@ def _local_ipv4s() -> list:
     return sorted(ips)
 
 
+def start_udp_discovery_thread(http_port: int, udp_port: int = 8001) -> None:
+    """ESP32-C3 ve Android uygulamasının IP bilmeden sunucuyu bulabilmesi için UDP yanıtlayıcı."""
+    def loop():
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        try:
+            sock.bind(("0.0.0.0", udp_port))
+        except OSError as exc:
+            print(f"[UDP-KESIF] Port {udp_port} acilamadi ({exc})")
+            return
+        reply = f"BLE_SERVER_OK|{http_port}".encode("utf-8")
+        print(f"[UDP-KESIF] Otomatik sunucu kesfi aktif (UDP :{udp_port})")
+        while True:
+            try:
+                data, addr = sock.recvfrom(256)
+                if b"DISCOVER_BLE_SERVER" in data:
+                    sock.sendto(reply, addr)
+            except Exception:
+                time.sleep(0.2)
+
+    threading.Thread(target=loop, daemon=True).start()
+
+
 def run_server(port: int = 8000, serial_port: str = None) -> None:
     start_pc_ble_thread()
+    start_udp_discovery_thread(port, 8001)
     if serial_port:
         start_serial_thread(serial_port)
 
